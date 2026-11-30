@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Tests de la fusion (sync.js)</title>
+  <style>
+    body { font: 14px/1.5 ui-monospace, monospace; background: #111; color: #eee; padding: 16px; }
+    .ok { color: #7ddc5a; } .ko { color: #ff6b5a; }
+    ul { list-style: none; padding: 0; }
+  </style>
+</head>
+<body>
+  <h1>Tests de pwa/sync.js (fusion addon + Battle.net)</h1>
+  <p id="summary">En cours…</p>
+  <ul id="results"></ul>
+
+  <!-- Même serveur local que relay.test.html : http://localhost:8000/tests/sync.test.html -->
+  <script src="../pwa/sync.js"></script>
+  <script type="module">
+    import { test, assert, assertEqual, runTests } from "./harness.js";
+    const S = window.ForeverSync;
+
+    const addonChar = (exportedAt) => ({
+      exportedAt,
+      money: 12345,
+      identity: { name: "Brêle Étendard", level: 22, class: "Paladin", zone: { zone: "Elwynn" }, xp: 10, xpMax: 100, guild: { name: "Les Veilleurs", rank: "Membre" } },
+      equipment: [{ slot: "HeadSlot", slotId: 1, name: "Vieux heaume" }],
+      bags: { items: [{ id: 765, name: "Feuillargent", count: 3 }] },
+      talents: { trees: [{ name: "Vindicte", points: 10 }] },
+      professions: [{ name: "Minage", rank: 90, maxRank: 150 }],
+      recipes: { Minage: { recipes: [{ name: "Fondre du cuivre", craftable: 4 }] } },
+      quests: [{ id: 33, title: "Les loups", level: 12, zone: "Elwynn", objectives: [{ text: "Loups 3/8" }] }, { id: 40, title: "Ancienne" }],
+    });
+    const api = (lastLogin) => ({
+      source: "battlenet", lastLogin, fetchedAt: lastLogin + 2000,
+      identity: { name: "Brêle Étendard", level: 24, class: "Paladin", guild: { name: "Les Veilleurs" }, title: null },
+      equipment: [{ slot: "HeadSlot", slotId: 1, name: "Heaume neuf", quality: 2 }],
+      talents: { trees: [{ name: "Vindicte", points: 15 }], mainTree: "Vindicte" },
+      professions: [{ name: "Minage", rank: 110, maxRank: 150 }],
+      recipes: { Minage: { recipes: [{ name: "Fondre du cuivre" }] }, Cuisine: { recipes: [{ name: "Steak" }] } },
+      quests: [{ id: 33, title: "Les loups de la forêt", state: "inProgress" }, { id: 50, title: "Nouvelle", state: "inProgress" }],
+      reputations: [{ name: "Hurlevent", value: 1 }],
+      achievements: { count: 2, points: 20, recent: [] },
+      completedQuests: { count: 3, ids: [1, 2, 3] },
+      stats: [{ label: "Force", value: "55" }],
+      media: { avatar: "x" },
+    });
+
+    test("slug identique à celui du relais", () => {
+      assertEqual(S.characterSlug("  Brêle   Étendard "), "brêle-étendard");
+      // "e" + accent combinant doit donner le même résultat que "ê"
+      assertEqual(S.characterSlug("Brêle"), S.characterSlug("Brêle"));
+    });
+
+    test("addon seul : rien ne change", () => {
+      const a = addonChar(1000);
+      const { character, sources } = S.mergeCharacter(a, null);
+      assert(character === a);
+      assertEqual(sources.equipment, { from: "addon", at: 1000 });
+    });
+
+    test("Battle.net seul : affiché tel quel", () => {
+      const { character, sources } = S.mergeCharacter(null, api(5000));
+      assertEqual(character.identity.level, 24);
+      assertEqual(character.equipment[0].name, "Heaume neuf");
+      assertEqual(sources.identity.from, "battlenet");
+      assertEqual(character.quests[1].zone, "Autres quêtes (Battle.net)");
+    });
+
+    test("Battle.net plus récent : il gagne, mais sacs, or et zone restent", () => {
+      const { character: c, sources } = S.mergeCharacter(addonChar(1000), api(5000));
+      assertEqual(c.identity.level, 24);
+      assertEqual(c.identity.zone, { zone: "Elwynn" });
+      assertEqual(c.identity.guild, { name: "Les Veilleurs", rank: "Membre" });
+      assertEqual(c.equipment[0].name, "Heaume neuf");
+      assertEqual(c.money, 12345);
+      assertEqual(c.bags.items.length, 1);
+      assertEqual(sources.equipment, { from: "battlenet", at: 5000 });
+      assertEqual(sources.inventory, { from: "addon", at: 1000 });
+      // Les recettes de l'addon (avec "craftable") priment, celles de l'API complètent.
+      assertEqual(c.recipes.Minage.recipes[0].craftable, 4);
+      assert(c.recipes.Cuisine, "recette Battle.net ajoutée");
+    });
+
+    test("addon plus récent (ou même session) : l'addon gagne", () => {
+      for (const t of [1000, 1030]) {
+        const { character: c, sources } = S.mergeCharacter(addonChar(t), api(1000));
+        assertEqual(c.identity.level, 22);
+        assertEqual(c.equipment[0].name, "Vieux heaume");
+        assertEqual(sources.quests.from, "addon");
+        // mais les sections propres à Battle.net sont là
+        assertEqual(c.reputations.length, 1);
+        assertEqual(c.completedQuests.count, 3);
+      }
+    });
+
+    test("quêtes : liste Battle.net, objectifs repris de l'addon", () => {
+      const q = S.mergeQuests(addonChar(1).quests, api(2).quests);
+      assertEqual(q.length, 2, "la quête 40 rendue entre-temps disparaît");
+      assertEqual(q[0].title, "Les loups de la forêt");
+      assertEqual(q[0].objectives[0].text, "Loups 3/8");
+      assertEqual(q[0].stale, true);
+      assertEqual(q[1].id, 50);
+    });
+
+    test("findAddonKey retrouve le personnage par son nom", () => {
+      const db = { characters: { "Brêle Étendard-Forever": { identity: { name: "Brêle Étendard" } }, "Autre-Forever": {} } };
+      assertEqual(S.findAddonKey(db, api(1)), "Brêle Étendard-Forever");
+      assertEqual(S.findAddonKey(db, { identity: { name: "Inconnu" } }), null);
+      assertEqual(S.findAddonKey(null, api(1)), null);
+    });
+
+    test("timeAgo en français", () => {
+      const now = 1_000_000;
+      assertEqual(S.timeAgo(now - 10, now), "à l'instant");
+      assertEqual(S.timeAgo(now - 600, now), "il y a 10 minutes");
+      assertEqual(S.timeAgo(now - 7200, now), "il y a 2 heures");
+      assertEqual(S.timeAgo(null, now), "date inconnue");
+    });
+
+    test("réglages : nettoyage de l'adresse", () => {
+      const before = localStorage.getItem("foreverCompanion:settings");
+      try {
+        const s = S.saveSettings({ relayUrl: " https://r.example// ", character: " Brêle ", token: " t " });
+        assertEqual(s, { relayUrl: "https://r.example", character: "Brêle", token: "t", auto: true });
+        assert(S.isConfigured(S.loadSettings()));
+      } finally {
+        if (before == null) localStorage.removeItem("foreverCompanion:settings");
+        else localStorage.setItem("foreverCompanion:settings", before);
+      }
+    });
+
+    runTests();
+  </script>
+</body>
+</html>

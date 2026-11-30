@@ -21,7 +21,9 @@
     </div>
     <div class="topbar-actions">
       <button id="install-btn" class="btn btn-ghost" type="button" hidden>Installer</button>
-      <label class="btn btn-primary" for="file-input">Charger un fichier</label>
+      <button id="sync-btn" class="btn btn-primary" type="button" hidden>Synchroniser</button>
+      <button id="settings-btn" class="btn btn-ghost btn-icon" type="button" aria-label="Réglages de synchro" title="Réglages de synchro">⚙</button>
+      <label class="btn btn-ghost" for="file-input">Fichier</label>
       <input id="file-input" type="file" accept=".lua,.txt,text/plain" hidden>
     </div>
   </header>
@@ -33,6 +35,7 @@
       <p class="muted">ou utilisez le bouton « Charger un fichier ».</p>
       <p class="muted small">Emplacement : <code>World of Warcraft\&lt;dossier de Forever&gt;\WTF\Account\&lt;COMPTE&gt;\SavedVariables\</code></p>
       <p class="muted small">Le jeu n'écrit ce fichier qu'à la déconnexion ou après un <code>/reload</code>.</p>
+      <p class="muted small">Ou configurez la synchro automatique avec le bouton ⚙ (voir <code>docs/SYNC.md</code>).</p>
       <button id="demo-btn" class="btn btn-ghost" type="button">Voir un exemple</button>
     </section>
 
@@ -45,6 +48,7 @@
           <select id="char-select"></select>
         </label>
         <p id="meta" class="muted small"></p>
+        <p id="sync-status" class="muted small"></p>
       </div>
 
       <nav class="tabs" aria-label="Sections">
@@ -53,6 +57,8 @@
         <a href="#inventory">Inventaire</a>
         <a href="#professions">Métiers</a>
         <a href="#quests">Quêtes</a>
+        <a href="#reputations">Réputations</a>
+        <a href="#achievements">Hauts faits</a>
       </nav>
 
       <div class="grid">
@@ -65,17 +71,49 @@
         </section>
         <section id="professions" class="card"><h2>Métiers</h2><div class="card-body"></div></section>
         <section id="quests" class="card card-wide"><h2>Journal de quêtes</h2><div class="card-body"></div></section>
+        <section id="reputations" class="card"><h2>Réputations</h2><div class="card-body"></div></section>
+        <section id="achievements" class="card"><h2>Hauts faits</h2><div class="card-body"></div></section>
       </div>
 
       <p class="footer muted small">
-        Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.
+        <span id="privacy-note">Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.</span>
         <button id="clear-btn" class="link" type="button">Effacer les données mémorisées</button>
       </p>
     </div>
   </main>
 
-  <!-- Ordre important : le parseur doit être chargé avant app.js -->
+  <!-- Réglages de synchro. Rien n'est envoyé ailleurs qu'à votre relais. -->
+  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+    <form id="settings-form" method="dialog">
+      <h2 id="settings-title">Synchronisation</h2>
+      <label class="field">
+        <span>Adresse du relais</span>
+        <input name="relayUrl" type="url" placeholder="https://forever-relay.votre-compte.workers.dev" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Personnage (nom complet, comme en jeu)</span>
+        <input name="character" type="text" placeholder="Brêle Étendard" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Jeton de synchro (celui du secret SYNC_TOKEN)</span>
+        <input name="token" type="password" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field-inline">
+        <input name="auto" type="checkbox"> Synchroniser à l'ouverture de l'appli
+      </label>
+      <p class="muted small">Le jeton reste dans ce navigateur. Guide complet : <code>docs/SYNC.md</code>.</p>
+      <p id="settings-test" class="muted small" role="status"></p>
+      <div class="dialog-actions">
+        <button id="settings-test-btn" class="btn btn-ghost" type="button">Tester</button>
+        <button id="settings-cancel" class="btn btn-ghost" type="button">Annuler</button>
+        <button class="btn btn-primary" type="submit">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Ordre important : le parseur et sync.js doivent être chargés avant app.js -->
   <script src="lua-parser.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

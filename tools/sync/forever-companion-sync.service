@@ -1,0 +1,22 @@
+# Service systemd "utilisateur" : lance la synchro automatiquement à
+# l'ouverture de session et la relance si elle s'arrête.
+#
+# Installation (voir docs/SYNC.md, étape 5) :
+#   mkdir -p ~/.config/systemd/user
+#   cp tools/sync/forever-companion-sync.service ~/.config/systemd/user/
+#   (adaptez la ligne ExecStart au chemin de votre dépôt)
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now forever-companion-sync
+#   journalctl --user -u forever-companion-sync -f     (pour voir les envois)
+
+[Unit]
+Description=Forever Companion : envoi de ForeverCompanion.lua vers le relais
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/Documents/projects/companion_forever/forever-companion/tools/sync/push_savedvariables.py
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

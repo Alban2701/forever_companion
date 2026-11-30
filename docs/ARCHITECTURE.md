@@ -21,9 +21,9 @@ flowchart LR
   end
 ```
 
-Aucun serveur, aucune base de données, aucun réseau entre les deux : la
-partie 2 (synchronisation vers le téléphone) viendra se brancher sur la
-flèche "fichier".
+Sans synchro, aucun serveur ni réseau entre les deux. La partie 2 se
+branche sur la flèche "fichier" : voir la section 6 ci-dessous et
+[SYNC.md](SYNC.md).
 
 ## 2. Addon : cycle de vie d'un export
 
@@ -127,3 +127,40 @@ devient un tableau JS, sinon un objet.
 | Hors ligne | service worker "cache d'abord" | Simple et suffisant pour une appli statique |
 | Tests | `node --test` (intégré à Node) + `lua5.1` avec fausse API | Aucun `npm install` nécessaire |
 | Déploiement HTTPS | GitHub Pages via GitHub Actions (optionnel) | Le service worker exige HTTPS sur téléphone |
+
+## 6. Synchronisation (partie 2)
+
+```mermaid
+sequenceDiagram
+  participant PC as Script PC
+  participant W as Relais (Worker)
+  participant KV as Workers KV
+  participant BN as API Battle.net
+  participant P as PWA (téléphone)
+  PC->>W: PUT /api/addon (ForeverCompanion.lua)
+  W->>KV: put("addon:savedvariables", texte, {uploadedAt})
+  P->>W: GET /api/addon
+  W-->>P: texte + X-Uploaded-At
+  P->>W: GET /api/character/brêle-étendard
+  alt en cache (10 min)
+    W->>KV: get("bnet:brêle-étendard")
+  else
+    W->>BN: POST oauth.battle.net/token (secret)
+    W->>BN: 10 sections en parallèle (namespace profile-forever-eu)
+    W->>W: simplifyCharacter (format proche de l'addon)
+    W->>KV: put(cache, TTL 600 s)
+  end
+  W-->>P: JSON simplifié
+  P->>P: mergeCharacter : section par section, la source la plus récente
+```
+
+| Sujet | Choix | Raison |
+|---|---|---|
+| Relais | Cloudflare Worker, code collé dans le tableau de bord | Gratuit, HTTPS, secrets chiffrés, aucun npm ni wrangler |
+| Stockage | Workers KV (dernier fichier + cache API 10 min) | Gratuit, une seule valeur à garder |
+| Authentification | jeton partagé `SYNC_TOKEN` + CORS limité à l'adresse de la PWA | Simple, suffisant pour un usage personnel |
+| Envoi depuis le PC | script Python (bibliothèque standard), vérification toutes les 5 s | Python est présent sur Debian, Node ne l'est pas ; fonctionne avec tous les navigateurs |
+| Fusion | par section, la plus récente gagne ; égalité à 1 min près : l'addon (plus détaillé) | L'API a 20 à 40 min de retard, l'addon est à jour dès la déconnexion |
+| Format API | simplifié côté relais vers le format de l'addon | La PWA réutilise ses affichages, réponse plus légère pour le mobile |
+| Tests | pages HTML + module ES, `fetch` remplacé par un faux Battle.net | Testable sans Node et sans clé Battle.net |
+

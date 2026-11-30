@@ -4,11 +4,12 @@ Application compagnon personnelle pour **World of Warcraft: Forever** (version 1
 
 - **Addon Lua** `ForeverCompanion` : lit les informations du personnage via l'API officielle du jeu et les range dans un fichier SavedVariables.
 - **PWA** (HTML/CSS/JS vanilla, sans build) : charge ce fichier, l'affiche joliment sur PC ou téléphone, fonctionne hors ligne et s'installe comme une application.
+- **Synchro** (partie 2) : un relais Cloudflare Worker gratuit combine l'API Battle.net (réputations, hauts faits, stats...) et le fichier de l'addon envoyé automatiquement par le PC (sacs, or, objectifs de quête). Guide complet : [docs/SYNC.md](docs/SYNC.md).
 
 > Projet non officiel, sans lien avec Blizzard Entertainment. Aucun logo ni élément graphique du jeu n'est utilisé.
 > L'addon n'automatise aucune action, ne lit ni la mémoire ni l'écran, et ne contourne aucune restriction (combat, rechargement de l'interface).
 
-Partie 1 de 3. La synchronisation automatique vers le téléphone (partie 2) et l'aide aux quêtes (partie 3) ne sont pas encore faites.
+Parties 1 et 2 sur 3. L'aide aux quêtes (partie 3) n'est pas encore faite.
 
 ## Sommaire
 
@@ -41,13 +42,22 @@ forever-companion/
 │   ├── style.css
 │   ├── app.js                     logique de l'appli (chargement, mémorisation, rendu)
 │   ├── lua-parser.js              parseur Lua minimal (SavedVariables vers objet JS)
+│   ├── sync.js                    synchro avec le relais et fusion addon + Battle.net
 │   ├── manifest.json              rend l'appli installable
 │   ├── sw.js                      service worker : cache hors ligne
 │   ├── demo/ForeverCompanion.lua  fichier d'exemple (données fictives)
 │   └── icons/                     icônes SVG originales + PNG générés
+├── relay/
+│   └── worker.js                  relais Cloudflare Worker (clé Battle.net + stockage du fichier)
 ├── tests/
-│   └── lua-parser.test.js         tests du parseur (node --test)
+│   ├── lua-parser.test.js         tests du parseur (node --test)
+│   ├── relay.test.html            tests du relais avec un faux Battle.net (navigateur)
+│   ├── sync.test.html             tests de la fusion addon + Battle.net (navigateur)
+│   ├── harness.js                 mini outil de test pour les pages ci-dessus
+│   └── test_push_savedvariables.py tests du script PC (python3 -m unittest)
 └── tools/
+    ├── sync/push_savedvariables.py   envoie ForeverCompanion.lua au relais (PC)
+    ├── sync/forever-companion-sync.service  service systemd pour le lancer au démarrage
     ├── mock/run-addon-mock.lua    exécute l'addon hors jeu avec une fausse API
     └── icons/make-png.html        régénère les PNG à partir des SVG, dans le navigateur
 ```
@@ -158,7 +168,7 @@ Pourquoi un serveur et pas un double-clic sur `index.html` ? Le service worker e
 - **Pour l'installer vraiment** : publiez la PWA en HTTPS. Le dépôt contient un workflow GitHub Pages prêt à l'emploi (voir section 9). Ensuite :
   - Android (Chrome) : menu ⋮ > **Installer l'application** (ou bouton « Installer » dans l'appli).
   - iPhone (Safari) : bouton Partager > **Sur l'écran d'accueil**.
-- Pour l'instant, copiez le fichier `.lua` sur le téléphone vous-même (câble, cloud...). La partie 2 automatisera cette étape.
+- Sans synchro, copiez le fichier `.lua` sur le téléphone vous-même (câble, cloud...). Avec la synchro (bouton ⚙, voir [docs/SYNC.md](docs/SYNC.md)), tout arrive tout seul.
 
 ## 6. Tests automatiques (sans le jeu)
 
@@ -171,7 +181,21 @@ node --test tests/lua-parser.test.js
 # Addon exécuté hors jeu avec une fausse API (Lua 5.1, comme dans WoW).
 # Régénère pwa/demo/ForeverCompanion.lua et vérifie le throttle.
 lua5.1 tools/mock/run-addon-mock.lua
+
+# Script PC de synchro (Python 3, avec un faux relais local)
+python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
+
+Le relais et la fusion se testent dans un navigateur (pas besoin de Node).
+Depuis la racine du dépôt :
+
+```bash
+python3 -m http.server 8000
+```
+
+Puis ouvrez <http://localhost:8000/tests/relay.test.html> et
+<http://localhost:8000/tests/sync.test.html> : chaque test s'affiche en
+vert (OK) ou en rouge (ÉCHEC).
 
 ## 7. Checklist de test pas à pas
 

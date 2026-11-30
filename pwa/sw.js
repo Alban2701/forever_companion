@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v1";
+const CACHE_VERSION = "fc-v2";
 
 const APP_SHELL = [
   "./",
@@ -23,6 +23,7 @@ const APP_SHELL = [
   "style.css",
   "app.js",
   "lua-parser.js",
+  "sync.js",
   "manifest.json",
   "icons/icon.svg",
   "icons/icon-192.png",
@@ -50,6 +51,10 @@ self.addEventListener("activate", (event) => {
 
 // Stratégie "cache d'abord, puis réseau" : rapide et fonctionne hors ligne.
 // Les réponses réseau réussies sont ajoutées au cache pour la prochaine fois.
+// Les appels au relais (autre adresse que la PWA) et les portraits Blizzard
+// ne passent PAS par ce cache : le "return" ci-dessous les laisse au
+// navigateur. Les données synchronisées sont gardées par app.js dans le
+// localStorage, ce qui suffit pour le hors ligne.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;

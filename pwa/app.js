@@ -9,6 +9,12 @@
     au lieu de lever une erreur. Très pratique pour les champs manquants.
   - a ?? b : renvoie b seulement si a est null ou undefined.
   - Promise / async / await : voir readFileAsText() plus bas.
+
+  Sources de données (partie 2) :
+  - state.db  : ForeverCompanionDB, venu d'un fichier choisi à la main ou
+                du relais (envoyé par le PC) ;
+  - state.api : données Battle.net renvoyées par le relais.
+  Les deux sont fusionnées par ForeverSync.mergeCharacter (sync.js).
 */
 
 "use strict";
@@ -31,8 +37,15 @@ const state = {
   db: null,          // contenu de ForeverCompanionDB (objet JS)
   fileName: null,
   loadedAt: null,
+  addonUploadedAt: null, // date d'envoi par le PC, si le fichier vient du relais
+  api: null,         // données Battle.net (voir relay/worker.js, simplifyCharacter)
+  lastSync: null,    // date (ms) de la dernière synchro réussie
   selected: null,    // clé "Nom-Royaume" du personnage affiché
 };
+
+const Sync = window.ForeverSync;
+// Clé utilisée quand le personnage Battle.net n'existe pas dans le fichier de l'addon.
+const API_ONLY_SUFFIX = " (Battle.net)";
 
 // Raccourci pour document.getElementById
 const $ = (id) => document.getElementById(id);
@@ -151,19 +164,20 @@ async function loadFile(file) {
   }
 }
 
-function loadText(text, fileName) {
-  showMessage("");
+function loadText(text, fileName, { quiet = false, uploadedAt = null } = {}) {
+  if (!quiet) showMessage("");
   const db = parseSavedVariables(text); // peut lever une erreur, gérée par l'appelant
   state.db = db;
   state.fileName = fileName;
   state.loadedAt = Date.now();
+  state.addonUploadedAt = uploadedAt;
   // Par défaut : le dernier personnage exporté par l'addon, sinon le premier.
   const keys = Object.keys(db.characters);
   state.selected = keys.includes(state.selected) ? state.selected
     : keys.includes(db.lastCharacter) ? db.lastCharacter : keys[0];
   save();
   render();
-  showMessage(`Fichier « ${fileName} » chargé (${keys.length} personnage${keys.length > 1 ? "s" : ""}).`);
+  if (!quiet) showMessage(`Fichier « ${fileName} » chargé (${keys.length} personnage${keys.length > 1 ? "s" : ""}).`);
 }
 
 /*
@@ -192,6 +206,7 @@ function save() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       db: state.db, fileName: state.fileName, loadedAt: state.loadedAt, selected: state.selected,
+      addonUploadedAt: state.addonUploadedAt, api: state.api, lastSync: state.lastSync,
     }));
   } catch (err) {
     console.warn("Sauvegarde locale impossible", err);
@@ -201,7 +216,7 @@ function save() {
 function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (saved?.db?.characters) Object.assign(state, saved);
+    if (saved?.db?.characters || saved?.api) Object.assign(state, saved);
   } catch (err) {
     console.warn("Données mémorisées illisibles, ignorées", err);
   }
@@ -209,7 +224,7 @@ function restore() {
 
 function clearSaved() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* rien à faire */ }
-  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null });
+  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null });
   render();
   showMessage("Données mémorisées effacées.");
 }
@@ -218,32 +233,81 @@ function clearSaved() {
    Affichage
    ====================================================================== */
 
+/*
+  Liste des personnages affichables : ceux de l'addon, plus le personnage
+  Battle.net s'il n'a pas d'équivalent dans le fichier. Renvoie aussi la
+  clé de l'addon à laquelle les données Battle.net sont rattachées.
+*/
+function characterKeys() {
+  const keys = Object.keys(state.db?.characters ?? {});
+  let apiKey = null;
+  if (state.api) {
+    apiKey = Sync.findAddonKey(state.db, state.api, Sync.loadSettings().character);
+    if (!apiKey) {
+      apiKey = (state.api.identity?.name ?? "Personnage") + API_ONLY_SUFFIX;
+      keys.push(apiKey);
+    }
+  }
+  return { keys: keys.sort(), apiKey };
+}
+
+// Le personnage affiché, fusionné avec Battle.net s'il s'agit du même.
+function currentCharacter() {
+  const { apiKey } = characterKeys();
+  const addonChar = state.db?.characters?.[state.selected] ?? null;
+  const api = state.selected === apiKey ? state.api : null;
+  return Sync.mergeCharacter(addonChar, api);
+}
+
+let currentSources = {};
+
 function render() {
-  const hasData = Boolean(state.db);
+  const hasData = Boolean(state.db || state.api);
   $("content").hidden = !hasData;
   $("dropzone").classList.toggle("compact", hasData);
+  renderSyncStatus();
   if (!hasData) return;
 
-  const chars = state.db.characters;
-  const keys = Object.keys(chars).sort();
+  const { keys, apiKey } = characterKeys();
+  if (!keys.includes(state.selected)) state.selected = apiKey ?? keys[0];
   const select = $("char-select");
   select.replaceChildren(...keys.map((k) => el("option", { value: k, text: k })));
   select.value = state.selected;
   $("char-picker").hidden = keys.length < 2;
 
-  const c = chars[state.selected] ?? {};
-  $("meta").textContent = `Export du ${formatDate(c)} · ${state.fileName ?? ""}`;
+  const { character: c, sources } = currentCharacter();
+  currentSources = sources;
+  const parts = [];
+  if (state.db?.characters?.[state.selected]) {
+    parts.push(`Addon : export du ${formatDate(state.db.characters[state.selected])}`
+      + (state.addonUploadedAt ? ` (relais)` : state.fileName ? ` (${state.fileName})` : ""));
+  }
+  if (state.selected === apiKey && state.api) {
+    parts.push(`Battle.net : ${Sync.timeAgo(state.api.lastLogin ?? state.api.fetchedAt)}`);
+  }
+  $("meta").textContent = parts.join(" · ");
 
   renderSheet(c);
   renderEquipment(c);
   renderInventory(c);
   renderProfessions(c);
   renderQuests(c);
+  renderReputations(c);
+  renderAchievements(c);
 }
 
 // Remplace le contenu d'une section
 function fill(sectionId, ...nodes) {
-  $(sectionId).querySelector(".card-body").replaceChildren(...nodes.flat());
+  // filter retire null/false (éléments facultatifs), sinon ils s'afficheraient en texte "null".
+  $(sectionId).querySelector(".card-body").replaceChildren(...nodes.flat().filter((n) => n != null && n !== false));
+}
+
+// Petite ligne "Source : addon, il y a 2 h" en haut d'une section.
+function sourceLine(key) {
+  const s = currentSources[key];
+  if (!s?.at) return null;
+  const label = s.from === "battlenet" ? "Battle.net" : "addon";
+  return el("p", { class: `source ${s.from}`, text: `Source : ${label}, ${Sync.timeAgo(s.at)}` });
 }
 
 function renderSheet(c) {
@@ -254,10 +318,12 @@ function renderSheet(c) {
   const xp = num(id.xp), xpMax = num(id.xpMax);
 
   const stats = el("dl", { class: "stats" },
-    el("dt", { text: "Or" }), el("dd", {}, formatMoney(c.money)),
-    el("dt", { text: "Zone" }), el("dd", { text: [zone.zone ?? zone.mapName, zone.subZone].filter(Boolean).join(", ") || "inconnue" }),
+    c.money != null ? [el("dt", { text: "Or" }), el("dd", {}, formatMoney(c.money))] : null,
+    zone.zone || zone.mapName ? [el("dt", { text: "Zone" }), el("dd", { text: [zone.zone ?? zone.mapName, zone.subZone].filter(Boolean).join(", ") })] : null,
     el("dt", { text: "Faction" }), el("dd", { text: id.faction ?? "?" }),
-    id.guild?.name ? [el("dt", { text: "Guilde" }), el("dd", { text: `${id.guild.name} (${id.guild.rank ?? ""})` })] : null,
+    id.guild?.name ? [el("dt", { text: "Guilde" }), el("dd", { text: id.guild.rank ? `${id.guild.name} (${id.guild.rank})` : id.guild.name })] : null,
+    id.itemLevel ? [el("dt", { text: "Niveau d'objet" }), el("dd", { text: String(id.itemLevel) })] : null,
+    id.achievementPoints != null ? [el("dt", { text: "Points de HF" }), el("dd", { text: String(id.achievementPoints) })] : null,
     el("dt", { text: "Talents" }), el("dd", {
       text: trees.length
         ? `${trees.map((tr) => num(tr.points)).join(" / ")}${t.mainTree ? ` (${t.mainTree})` : ""}`
@@ -274,19 +340,38 @@ function renderSheet(c) {
     el("details", {},
       el("summary", { text: `${tr.name ?? "Arbre"} (${num(tr.points)} pts)` }),
       el("ul", { class: "list" }, asArray(tr.talents).map((ta) =>
-        el("li", {}, el("span", { text: ta.name ?? "?" }), el("span", { class: "qty", text: `${num(ta.rank)}/${num(ta.maxRank)}` })))),
+        el("li", {}, el("span", { text: ta.name ?? "?" }), el("span", { class: "qty", text: ta.maxRank ? `${num(ta.rank)}/${num(ta.maxRank)}` : `rang ${num(ta.rank)}` })))),
     ));
 
+  // Statistiques de combat (Battle.net uniquement).
+  const combatStats = asArray(c.stats).length ? el("details", {},
+    el("summary", { text: "Statistiques" }),
+    el("ul", { class: "list" }, asArray(c.stats).map((s) =>
+      el("li", {}, el("span", { class: "label", text: s.label ?? "?" }), el("span", { class: "qty", text: s.value ?? "" }))))) : null;
+
+  /*
+    Portrait : image hébergée par Blizzard. referrerpolicy="no-referrer"
+    évite d'envoyer l'adresse de la PWA ; onerror cache l'image si elle
+    ne se charge pas (hors ligne par exemple).
+  */
+  const avatarUrl = c.media?.avatar ?? c.media?.inset;
+  const avatar = avatarUrl ? el("img", { class: "avatar", src: avatarUrl, alt: "", width: 56, height: 56, referrerpolicy: "no-referrer", loading: "lazy" }) : null;
+  if (avatar) avatar.addEventListener("error", () => avatar.remove());
+
   fill("sheet",
-    el("p", { class: "hero-name", text: id.name ?? "Personnage" }),
-    el("p", { class: "hero-sub", text: `Niveau ${id.level ?? "?"} · ${id.race ?? "?"} · ${id.class ?? "?"}${id.realm ? ` · ${id.realm}` : ""}` }),
-    stats, xpBlock, treeDetails,
+    sourceLine("identity"),
+    el("div", { class: "hero" }, avatar, el("div", {},
+      el("p", { class: "hero-name", text: id.name ?? "Personnage" }),
+      id.title ? el("p", { class: "hero-title", text: id.title }) : null,
+      el("p", { class: "hero-sub", text: `Niveau ${id.level ?? "?"} · ${id.race ?? "?"} · ${id.class ?? "?"}${id.realm ? ` · ${id.realm}` : ""}` }))),
+    stats, xpBlock, treeDetails, combatStats,
   );
 }
 
 function itemNode(item) {
   return el("span", {},
     el("span", { class: `q${qualityOf(item)}`, text: nameOf(item) }),
+    item?.itemLevel ? el("span", { class: "id", text: ` niv. ${item.itemLevel}` }) : null,
     item?.id ? el("span", { class: "id", text: ` #${item.id}` }) : null);
 }
 
@@ -294,7 +379,7 @@ function renderEquipment(c) {
   const items = asArray(c.equipment);
   if (!items.length) return fill("equipment", el("p", { class: "empty", text: "Aucun équipement exporté." }));
   items.sort((a, b) => num(a.slotId) - num(b.slotId));
-  fill("equipment", el("ul", { class: "list" }, items.map((it) =>
+  fill("equipment", sourceLine("equipment"), el("ul", { class: "list" }, items.map((it) =>
     el("li", {}, el("span", { class: "label", text: SLOT_LABELS[it.slot] ?? it.slot ?? "?" }), el("span", { class: "value" }, itemNode(it))))));
 }
 
@@ -311,18 +396,20 @@ function renderInventory(c) {
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), "fr"));
 
   fill("inventory",
+    sourceLine("inventory"),
+    !c.bags ? el("p", { class: "empty", text: "Les sacs viennent uniquement de l'addon (Battle.net ne les fournit pas)." }) : null,
     total ? el("p", { class: "muted small", text: `Sacs : ${used} / ${total} emplacements utilisés · ${all.length} objets différents` }) : null,
     items.length
       ? el("ul", { class: "list" }, items.map((it) =>
           el("li", {}, el("span", {}, itemNode(it)), el("span", { class: "qty", text: `× ${num(it.count, 1)}` }))))
-      : el("p", { class: "empty", text: all.length ? "Aucun objet ne correspond au filtre." : "Sacs vides ou non exportés." }),
+      : c.bags ? el("p", { class: "empty", text: all.length ? "Aucun objet ne correspond au filtre." : "Sacs vides ou non exportés." }) : null,
   );
 }
 
 function renderProfessions(c) {
   const profs = asArray(c.professions);
   const recipes = c.recipes && typeof c.recipes === "object" ? c.recipes : {};
-  const nodes = [];
+  const nodes = [sourceLine("professions")];
 
   if (!profs.length) nodes.push(el("p", { class: "empty", text: "Aucun métier exporté." }));
   for (const p of profs) {
@@ -346,7 +433,7 @@ function renderProfessions(c) {
           num(r.craftable) > 0 ? el("span", { class: "qty", text: `réalisable × ${r.craftable}` }) : null)))
         : el("p", { class: "empty", text: "Aucune recette." })));
   }
-  if (profs.length && !Object.keys(recipes).length) {
+  if (profs.length && !Object.keys(recipes).length && currentSources.professions?.from !== "battlenet") {
     nodes.push(el("p", { class: "muted small", text: "Recettes : ouvrez une fois la fenêtre du métier en jeu (ex. Alchimie) pour les enregistrer." }));
   }
 
@@ -372,7 +459,9 @@ function levelClass(questLevel, playerLevel) {
 
 function renderQuests(c) {
   const quests = asArray(c.quests);
-  if (!quests.length) return fill("quests", el("p", { class: "empty", text: "Journal de quêtes vide ou non exporté." }));
+  const done = c.completedQuests?.count
+    ? el("p", { class: "muted small", text: `Quêtes terminées depuis le début : ${c.completedQuests.count}` }) : null;
+  if (!quests.length) return fill("quests", sourceLine("quests"), el("p", { class: "empty", text: "Journal de quêtes vide ou non exporté." }), done);
   const playerLevel = c.identity?.level;
 
   // Regroupe les quêtes par zone (en-tête du journal).
@@ -387,14 +476,17 @@ function renderQuests(c) {
     : s === "failed" ? el("span", { class: "badge failed", text: "échouée" })
     : el("span", { class: "badge progress", text: "en cours" });
 
-  const nodes = [];
+  const nodes = [sourceLine("quests"), done];
+  if (quests.some((q) => q.stale)) {
+    nodes.push(el("p", { class: "muted small", text: "Liste à jour (Battle.net). Les objectifs viennent du dernier export de l'addon et peuvent dater un peu." }));
+  }
   for (const [zone, list] of groups) {
     nodes.push(el("h3", { text: zone }));
     for (const q of list) {
       const objectives = asArray(q.objectives);
       nodes.push(el("div", { class: "quest" },
         el("div", { class: "quest-head" },
-          el("span", { class: `lvl ${levelClass(q.level, playerLevel)}`, text: `[${q.level ?? "?"}]` }),
+          q.level != null ? el("span", { class: `lvl ${levelClass(q.level, playerLevel)}`, text: `[${q.level}]` }) : null,
           el("span", { class: "quest-title", text: q.title ?? "Quête" }),
           badge(q.state)),
         objectives.length ? el("ul", { class: "objectives" }, objectives.map((o) =>
@@ -403,6 +495,168 @@ function renderQuests(c) {
     }
   }
   fill("quests", nodes);
+}
+
+// Réputations (Battle.net uniquement), de la plus avancée à la moins avancée.
+function renderReputations(c) {
+  const reps = asArray(c.reputations);
+  if (!reps.length) {
+    return fill("reputations", el("p", { class: "empty", text: state.api ? "Aucune réputation renvoyée par Battle.net." : "Disponible après une synchro Battle.net (bouton « Synchroniser »)." }));
+  }
+  const sorted = [...reps].sort((a, b) => num(b.tier, -1) - num(a.tier, -1) || num(b.value) - num(a.value));
+  fill("reputations", sourceLine("reputations"), el("ul", { class: "list rep-list" }, sorted.map((r) =>
+    el("li", {},
+      el("div", { class: "rep" },
+        el("div", { class: "quest-head" },
+          el("span", { text: r.name ?? "?" }),
+          el("span", { class: "qty", text: `${r.standing ?? ""}${r.max ? ` ${num(r.value)}/${num(r.max)}` : ""}` })),
+        r.max ? el("div", { class: "bar" }, el("span", { style: `width:${Math.min(100, (num(r.value) / num(r.max)) * 100).toFixed(1)}%` })) : null)))));
+}
+
+// Hauts faits (Battle.net uniquement) : total et derniers obtenus.
+function renderAchievements(c) {
+  const a = c.achievements;
+  if (!a) {
+    return fill("achievements", el("p", { class: "empty", text: state.api ? "Aucun haut fait renvoyé par Battle.net." : "Disponible après une synchro Battle.net (bouton « Synchroniser »)." }));
+  }
+  const recent = asArray(a.recent);
+  fill("achievements", sourceLine("achievements"),
+    el("p", {}, el("span", { class: "qty", text: String(a.count ?? 0) }), " hauts faits",
+      a.points != null ? [" · ", el("span", { class: "qty", text: String(a.points) }), " points"] : null),
+    recent.length ? el("ul", { class: "list" }, recent.map((x) =>
+      el("li", {}, el("span", { text: x.name ?? "?" }),
+        el("span", { class: "muted small", text: x.completedAt ? new Date(x.completedAt * 1000).toLocaleDateString("fr-FR") : "" }))))
+      : null);
+}
+
+/* ======================================================================
+   Synchronisation (relais)
+   ====================================================================== */
+
+const AUTO_SYNC_MIN_INTERVAL = 5 * 60 * 1000; // pas plus d'une synchro auto toutes les 5 min
+let syncing = false;
+
+function renderSyncStatus() {
+  const settings = Sync.loadSettings();
+  const btn = $("sync-btn");
+  btn.disabled = syncing;
+  btn.textContent = syncing ? "Synchro…" : "Synchroniser";
+  btn.hidden = !Sync.isConfigured(settings);
+  $("sync-status").textContent = state.lastSync ? `Dernière synchro : ${Sync.timeAgo(state.lastSync / 1000)}` : "";
+  $("privacy-note").textContent = Sync.isConfigured(settings)
+    ? "Données mémorisées dans ce navigateur. La synchro passe uniquement par votre relais."
+    : "Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.";
+}
+
+/*
+  Récupère le fichier de l'addon et les données Battle.net depuis le
+  relais, puis met à jour l'affichage. "auto" = synchro déclenchée toute
+  seule (ouverture de l'appli) : on reste discret en cas d'échec.
+*/
+async function syncNow({ auto = false, fresh = false } = {}) {
+  const settings = Sync.loadSettings();
+  if (!Sync.isConfigured(settings)) {
+    if (!auto) openSettings();
+    return;
+  }
+  if (syncing) return;
+  if (!navigator.onLine) {
+    if (!auto) showMessage("Hors ligne : affichage des dernières données mémorisées.", true);
+    return;
+  }
+  syncing = true;
+  renderSyncStatus();
+  try {
+    const result = await Sync.syncAll(settings, { fresh });
+    const notes = [];
+    if (result.addon) {
+      try {
+        loadText(result.addon.text, "relais", { quiet: true, uploadedAt: result.addon.uploadedAt });
+        notes.push(`addon envoyé ${Sync.timeAgo(result.addon.uploadedAt)}`);
+      } catch (err) {
+        notes.push(`addon illisible (${err.message})`);
+      }
+    } else if (result.addonError) {
+      notes.push(`addon : ${result.addonError.message}`);
+    }
+    if (result.api) {
+      state.api = result.api;
+      const missing = Object.keys(result.api.errors ?? {});
+      notes.push(`Battle.net OK${missing.length ? ` (sections manquantes : ${missing.join(", ")})` : ""}`);
+    } else if (result.apiError) {
+      notes.push(`Battle.net : ${result.apiError.message}`);
+    }
+    const ok = Boolean(result.addon || result.api);
+    if (ok) state.lastSync = Date.now();
+    save();
+    render();
+    if (!auto || !ok) showMessage(`${ok ? "Synchronisé" : "Échec de la synchro"} : ${notes.join(" · ")}.`, !ok);
+  } finally {
+    syncing = false;
+    renderSyncStatus();
+  }
+}
+
+/*
+  <dialog> est un élément HTML natif de fenêtre modale : showModal()
+  l'ouvre par-dessus la page, close() le ferme. Un formulaire avec
+  method="dialog" ferme la fenêtre à l'envoi, sans recharger la page.
+*/
+function openSettings() {
+  const s = Sync.loadSettings();
+  const form = $("settings-form");
+  form.relayUrl.value = s.relayUrl;
+  form.character.value = s.character;
+  form.token.value = s.token;
+  form.auto.checked = s.auto;
+  $("settings-test").textContent = "";
+  $("settings-dialog").showModal();
+}
+
+async function testRelay() {
+  const form = $("settings-form");
+  const out = $("settings-test");
+  const relayUrl = form.relayUrl.value.trim().replace(/\/+$/, "");
+  out.textContent = "Test en cours…";
+  try {
+    const response = await fetch(`${relayUrl}/api/health`, { headers: { Authorization: `Bearer ${form.token.value.trim()}` }, cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+    out.textContent = `Relais OK · clé Battle.net : ${data.battlenet ? "présente" : "MANQUANTE"} · stockage KV : ${data.kv ? "présent" : "MANQUANT"}`;
+  } catch (err) {
+    out.textContent = `Échec : ${err instanceof TypeError ? "relais injoignable (adresse, réseau ou ALLOWED_ORIGINS)" : err.message}`;
+  }
+}
+
+function setupSync() {
+  $("sync-btn").addEventListener("click", () => syncNow({ fresh: true }));
+  $("settings-btn").addEventListener("click", openSettings);
+  $("settings-test-btn").addEventListener("click", testRelay);
+  $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
+  $("settings-form").addEventListener("submit", () => {
+    const form = $("settings-form");
+    Sync.saveSettings({
+      relayUrl: form.relayUrl.value, character: form.character.value,
+      token: form.token.value, auto: form.auto.checked,
+    });
+    renderSyncStatus();
+    if (Sync.isConfigured(Sync.loadSettings())) syncNow();
+  });
+
+  /*
+    Synchro automatique : à l'ouverture, puis chaque fois que l'appli
+    revient au premier plan (événement "visibilitychange"), au plus une
+    fois toutes les 5 minutes.
+  */
+  const autoSync = () => {
+    const s = Sync.loadSettings();
+    if (!s.auto || !Sync.isConfigured(s) || document.visibilityState !== "visible") return;
+    if (state.lastSync && Date.now() - state.lastSync < AUTO_SYNC_MIN_INTERVAL) return;
+    syncNow({ auto: true });
+  };
+  document.addEventListener("visibilitychange", autoSync);
+  window.addEventListener("online", autoSync);
+  autoSync();
 }
 
 /* ======================================================================
@@ -433,7 +687,7 @@ function setupUi() {
   $("demo-btn").addEventListener("click", loadDemo);
   $("clear-btn").addEventListener("click", clearSaved);
   $("char-select").addEventListener("change", (e) => { state.selected = e.target.value; save(); render(); });
-  $("inv-search").addEventListener("input", () => renderInventory(state.db?.characters?.[state.selected] ?? {}));
+  $("inv-search").addEventListener("input", () => renderInventory(currentCharacter().character));
 
   // Bouton "Installer" (Chrome, Edge, Android). Sur iPhone : Partager > Sur l'écran d'accueil.
   let installPrompt = null;
@@ -477,4 +731,5 @@ try {
   console.error(err);
   clearSaved();
 }
+setupSync();
 registerServiceWorker();

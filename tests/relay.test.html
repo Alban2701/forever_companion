@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Tests du relais</title>
+  <style>
+    body { font: 14px/1.5 ui-monospace, monospace; background: #111; color: #eee; padding: 16px; }
+    .ok { color: #7ddc5a; } .ko { color: #ff6b5a; }
+    ul { list-style: none; padding: 0; }
+  </style>
+</head>
+<body>
+  <h1>Tests du relais (relay/worker.js) avec un faux Battle.net</h1>
+  <p id="summary">En cours…</p>
+  <ul id="results"></ul>
+
+  <!--
+    À ouvrir via un petit serveur local, depuis la racine du dépôt :
+      python3 -m http.server 8000
+    puis http://localhost:8000/tests/relay.test.html
+    (un fichier ouvert directement en file:// ne peut pas charger de module).
+  -->
+  <script type="module">
+    import worker from "../relay/worker.js";
+    import { test, assert, assertEqual, runTests } from "./harness.js";
+
+    /* ---------------- Faux environnement ---------------- */
+
+    // Faux stockage KV : mêmes méthodes que Workers KV, rangées dans une Map.
+    function fakeKV() {
+      const store = new Map();
+      return {
+        store,
+        async get(key) { return store.get(key)?.value ?? null; },
+        async getWithMetadata(key) { const e = store.get(key); return { value: e?.value ?? null, metadata: e?.metadata ?? null }; },
+        async put(key, value, opts = {}) { store.set(key, { value, metadata: opts.metadata ?? null, ttl: opts.expirationTtl }); },
+      };
+    }
+
+    let clientCounter = 0;
+    function makeEnv(extra = {}) {
+      return {
+        // Un client id différent par test : le cache du jeton ne déborde pas d'un test à l'autre.
+        BNET_CLIENT_ID: `id-${++clientCounter}`,
+        BNET_CLIENT_SECRET: "secret",
+        SYNC_TOKEN: "jeton-de-test",
+        ALLOWED_ORIGINS: "https://pwa.example",
+        ADDON_KV: fakeKV(),
+        ...extra,
+      };
+    }
+
+    const NOW = Date.now();
+    // Réponses imitant l'API Battle.net (format Classic).
+    const FIXTURES = {
+      "": {
+        name: "Brêle Étendard", level: 24, last_login_timestamp: NOW - 3600_000,
+        race: { name: "Humain" }, character_class: { name: "Paladin" }, gender: { name: "Homme" },
+        faction: { type: "ALLIANCE", name: "Alliance" }, guild: { name: "Les Veilleurs" },
+        achievement_points: 120, equipped_item_level: 22, active_title: null,
+      },
+      "/equipment": { equipped_items: [
+        { slot: { type: "HEAD", name: "Tête" }, item: { id: 1001 }, name: "Heaume rouillé", quality: { type: "UNCOMMON" }, level: { value: 20 } },
+        { slot: { type: "MAIN_HAND", name: "Main droite" }, item: { id: 2002 }, name: "Marteau", quality: { type: "RARE" }, level: { value: 23 } },
+      ] },
+      "/specializations": { specialization_groups: [{ is_active: true, specializations: [
+        { specialization_name: "Sacré", spent_points: 0, talents: [] },
+        { specialization_name: "Vindicte", spent_points: 15, talents: [{ talent: { name: "Bénédiction améliorée" }, talent_rank: 5 }] },
+      ] }] },
+      "/professions": {
+        primaries: [{ profession: { name: "Minage" }, skill_points: 110, max_skill_points: 150, known_recipes: [{ id: 1, name: "Fondre du cuivre" }] }],
+        secondaries: [{ profession: { name: "Cuisine" }, tiers: [{ skill_points: 40, max_skill_points: 75, known_recipes: [{ id: 2, name: "Steak grillé" }] }] }],
+      },
+      "/reputations": { reputations: [{ faction: { name: "Hurlevent" }, standing: { name: "Amical", value: 1200, max: 6000, tier: 4 } }] },
+      "/quests": { in_progress: [{ id: 33, name: "Les loups de la forêt" }] },
+      "/quests/completed": { quests: [{ id: 7 }, { id: 8 }, { id: 9 }] },
+      "/achievements": { total_points: 120, total_quantity: 2, achievements: [
+        { id: 6, achievement: { name: "Niveau 10" }, completed_timestamp: NOW - 86400_000 },
+        { id: 7, achievement: { name: "Niveau 20" }, completed_timestamp: NOW - 7200_000 },
+        { id: 8, achievement: { name: "Pas fini" } },
+      ] },
+      "/statistics": { health: 820, power: 600, power_type: { name: "Mana" }, strength: { effective: 55 }, melee_crit: { value: 5.123 } },
+      "/character-media": { assets: [{ key: "avatar", value: "https://render.example/avatar.jpg" }] },
+    };
+
+    // Remplace fetch() global par une fausse API. "calls" garde la trace des appels.
+    let calls = [];
+    function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false } = {}) {
+      calls = [];
+      window.fetch = async (input, init = {}) => {
+        const url = new URL(String(input));
+        calls.push({ url, init });
+        if (url.hostname === "oauth.battle.net") {
+          if (tokenStatus !== 200) return new Response("{}", { status: tokenStatus });
+          return Response.json({ access_token: "tok-123", expires_in: 86399 });
+        }
+        assertEqual(init.headers?.Authorization, "Bearer tok-123", "jeton transmis à l'API");
+        const prefix = "/profile/wow/character/" + encodeURIComponent("brêle-étendard");
+        if (unknownCharacter || !url.pathname.startsWith(prefix)) return new Response("{}", { status: 404 });
+        const suffix = url.pathname.slice(prefix.length);
+        if (missing.includes(suffix) || !(suffix in FIXTURES)) return new Response("{}", { status: 404 });
+        return Response.json(FIXTURES[suffix]);
+      };
+    }
+
+    const AUTH = { Authorization: "Bearer jeton-de-test" };
+    const req = (path, init = {}) => new Request("https://relay.example" + path, init);
+    /*
+      Dans un navigateur, new Request() supprime l'en-tête "Origin" (il est
+      réservé au navigateur). Pour tester CORS, on fabrique donc un objet
+      qui ressemble à une Request : le relais n'utilise que method, url et headers.
+    */
+    const reqWithOrigin = (path, method, origin) => ({
+      method, url: "https://relay.example" + path, headers: new Headers({ Origin: origin }), text: async () => "",
+    });
+    const call = (path, env, init = {}) => worker.fetch(req(path, init), env, { waitUntil() {} });
+    const LUA = 'ForeverCompanionDB = {\n\t["formatVersion"] = 1,\n\t["characters"] = {},\n}\n';
+
+    /* ---------------- Tests ---------------- */
+
+    test("refuse une requête sans jeton (401)", async () => {
+      mockBattleNet();
+      const r = await call("/api/health", makeEnv());
+      assertEqual(r.status, 401);
+      assert((await r.json()).error.includes("Jeton"));
+    });
+
+    test("refuse un mauvais jeton (401)", async () => {
+      mockBattleNet();
+      const r = await call("/api/health", makeEnv(), { headers: { Authorization: "Bearer faux" } });
+      assertEqual(r.status, 401);
+    });
+
+    test("health indique la configuration sans révéler les secrets", async () => {
+      mockBattleNet();
+      const r = await call("/api/health", makeEnv(), { headers: AUTH });
+      const body = await r.json();
+      assertEqual(body, { ok: true, battlenet: true, kv: true, namespace: "profile-forever-eu", region: "eu" });
+      assert(!JSON.stringify(body).includes("secret"), "aucun secret dans la réponse");
+    });
+
+    test("CORS : origine autorisée renvoyée, autre origine ignorée", async () => {
+      const env = makeEnv();
+      const ok = await worker.fetch(reqWithOrigin("/api/health", "OPTIONS", "https://pwa.example"), env, {});
+      assertEqual(ok.status, 204);
+      assertEqual(ok.headers.get("Access-Control-Allow-Origin"), "https://pwa.example");
+      const ko = await worker.fetch(reqWithOrigin("/api/health", "OPTIONS", "https://pirate.example"), env, {});
+      assertEqual(ko.headers.get("Access-Control-Allow-Origin"), null);
+    });
+
+    test("les erreurs portent aussi les en-têtes CORS", async () => {
+      const r = await worker.fetch(reqWithOrigin("/api/health", "GET", "https://pwa.example"), makeEnv(), {});
+      assertEqual(r.status, 401);
+      assertEqual(r.headers.get("Access-Control-Allow-Origin"), "https://pwa.example");
+    });
+
+    test("personnage : données simplifiées et complètes", async () => {
+      mockBattleNet();
+      const r = await call("/api/character/Br%C3%AAle%20%C3%89tendard", makeEnv(), { headers: AUTH });
+      assertEqual(r.status, 200);
+      const c = await r.json();
+      assertEqual(c.source, "battlenet");
+      assertEqual(c.identity.name, "Brêle Étendard");
+      assertEqual(c.identity.class, "Paladin");
+      assertEqual(c.identity.guild, { name: "Les Veilleurs" });
+      assertEqual(c.lastLogin, Math.floor((NOW - 3600_000) / 1000));
+      assertEqual(c.equipment.map((e) => [e.slot, e.slotId, e.quality, e.itemLevel]), [["HeadSlot", 1, 2, 20], ["MainHandSlot", 16, 3, 23]]);
+      assertEqual(c.talents.mainTree, "Vindicte");
+      assertEqual(c.talents.trees[1].talents, [{ name: "Bénédiction améliorée", rank: 5 }]);
+      assertEqual(c.professions, [
+        { name: "Minage", secondary: false, rank: 110, maxRank: 150 },
+        { name: "Cuisine", secondary: true, rank: 40, maxRank: 75 },
+      ]);
+      assertEqual(Object.keys(c.recipes), ["Minage", "Cuisine"]);
+      assertEqual(c.reputations[0], { name: "Hurlevent", standing: "Amical", value: 1200, max: 6000, tier: 4 });
+      assertEqual(c.quests, [{ id: 33, title: "Les loups de la forêt", state: "inProgress" }]);
+      assertEqual(c.completedQuests, { count: 3, ids: [7, 8, 9] });
+      assertEqual(c.achievements.recent.map((a) => a.name), ["Niveau 20", "Niveau 10"]);
+      assertEqual(c.stats.find((s) => s.label === "Mana")?.value, "600");
+      assertEqual(c.stats.find((s) => s.label === "Critique mêlée")?.value, "5.12 %");
+      assertEqual(c.media.avatar, "https://render.example/avatar.jpg");
+      assertEqual(c.errors, {});
+    });
+
+    test("namespace, locale et URL sans royaume", async () => {
+      mockBattleNet();
+      await call("/api/character/br%C3%AAle-%C3%A9tendard", makeEnv(), { headers: AUTH });
+      const api = calls.filter((c) => c.url.hostname === "eu.api.blizzard.com");
+      assertEqual(api.length, 10, "10 sections demandées");
+      assert(api.every((c) => c.url.searchParams.get("namespace") === "profile-forever-eu"));
+      assert(api.every((c) => c.url.searchParams.get("locale") === "fr_FR"));
+      assertEqual(api[0].url.pathname, "/profile/wow/character/br%C3%AAle-%C3%A9tendard");
+    });
+
+    test("le jeton OAuth est réutilisé (un seul appel)", async () => {
+      mockBattleNet();
+      const env = makeEnv();
+      await call("/api/character/x?fresh=1", env, { headers: AUTH }).catch(() => {});
+      await call("/api/character/x?fresh=1", env, { headers: AUTH }).catch(() => {});
+      assertEqual(calls.filter((c) => c.url.hostname === "oauth.battle.net").length, 1);
+    });
+
+    test("cache de 10 min dans KV, contourné par ?fresh=1", async () => {
+      mockBattleNet();
+      const env = makeEnv();
+      const first = await call("/api/character/brêle-étendard", env, { headers: AUTH });
+      assertEqual(first.headers.get("X-Cache"), "MISS");
+      assertEqual(env.ADDON_KV.store.get("bnet:brêle-étendard").ttl, 600);
+      const n = calls.length;
+      const second = await call("/api/character/brêle-étendard", env, { headers: AUTH });
+      assertEqual(second.headers.get("X-Cache"), "HIT");
+      assertEqual(calls.length, n, "aucun appel réseau sur un HIT");
+      const third = await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
+      assertEqual(third.headers.get("X-Cache"), "MISS");
+    });
+
+    test("section en échec : signalée, le reste est renvoyé", async () => {
+      mockBattleNet({ missing: ["/reputations", "/statistics"] });
+      const c = await (await call("/api/character/brêle-étendard", makeEnv(), { headers: AUTH })).json();
+      assertEqual(Object.keys(c.errors).sort(), ["reputations", "statistics"]);
+      assertEqual(c.reputations, []);
+      assertEqual(c.identity.level, 24);
+    });
+
+    test("personnage inconnu : 404 avec explication", async () => {
+      mockBattleNet({ unknownCharacter: true });
+      const r = await call("/api/character/inconnu", makeEnv(), { headers: AUTH });
+      assertEqual(r.status, 404);
+      assert((await r.json()).error.includes("niveau 10"));
+    });
+
+    test("clé Battle.net refusée : 502 explicite", async () => {
+      mockBattleNet({ tokenStatus: 401 });
+      const r = await call("/api/character/brêle-étendard", makeEnv(), { headers: AUTH });
+      assertEqual(r.status, 502);
+      assert((await r.json()).error.includes("BNET_CLIENT_ID"));
+    });
+
+    test("ALLOWED_CHARACTERS bloque les autres personnages", async () => {
+      mockBattleNet();
+      const env = makeEnv({ ALLOWED_CHARACTERS: "Brêle Étendard" });
+      assertEqual((await call("/api/character/autre-perso", env, { headers: AUTH })).status, 403);
+      assertEqual((await call("/api/character/BRÊLE-ÉTENDARD", env, { headers: AUTH })).status, 200);
+    });
+
+    test("addon : PUT puis GET renvoie le même texte et la date", async () => {
+      const env = makeEnv();
+      const put = await call("/api/addon", env, { method: "PUT", headers: AUTH, body: LUA });
+      assertEqual(put.status, 200);
+      const { uploadedAt } = await put.json();
+      const get = await call("/api/addon", env, { headers: AUTH });
+      assertEqual(await get.text(), LUA);
+      assertEqual(Number(get.headers.get("X-Uploaded-At")), uploadedAt);
+    });
+
+    test("addon : GET avant tout envoi = 404", async () => {
+      assertEqual((await call("/api/addon", makeEnv(), { headers: AUTH })).status, 404);
+    });
+
+    test("addon : refuse un fichier qui n'est pas ForeverCompanion.lua", async () => {
+      const r = await call("/api/addon", makeEnv(), { method: "PUT", headers: AUTH, body: "AutreAddonDB = {}" });
+      assertEqual(r.status, 400);
+    });
+
+    test("secrets manquants : message clair", async () => {
+      const r = await call("/api/health", { ...makeEnv(), SYNC_TOKEN: undefined }, { headers: AUTH });
+      assertEqual(r.status, 500);
+      assert((await r.json()).error.includes("SYNC_TOKEN"));
+    });
+
+    test("route inconnue : 404", async () => {
+      assertEqual((await call("/api/nimporte", makeEnv(), { headers: AUTH })).status, 404);
+    });
+
+    runTests();
+  </script>
+</body>
+</html>
