@@ -535,6 +535,7 @@ function renderAchievements(c) {
 
 const AUTO_SYNC_MIN_INTERVAL = 5 * 60 * 1000; // pas plus d'une synchro auto toutes les 5 min
 let syncing = false;
+let addonMissing = false; // vrai si le relais n'a encore reçu aucun fichier du PC
 
 function renderSyncStatus() {
   const settings = Sync.loadSettings();
@@ -542,7 +543,10 @@ function renderSyncStatus() {
   btn.disabled = syncing;
   btn.textContent = syncing ? "Synchro…" : "Synchroniser";
   btn.hidden = !Sync.isConfigured(settings);
-  $("sync-status").textContent = state.lastSync ? `Dernière synchro : ${Sync.timeAgo(state.lastSync / 1000)}` : "";
+  $("sync-status").textContent = [
+    state.lastSync ? `Dernière synchro : ${Sync.timeAgo(state.lastSync / 1000)}` : "",
+    addonMissing ? "Pas encore de fichier de l'addon (sacs, or, objectifs) : Battle.net seul." : "",
+  ].filter(Boolean).join(" · ");
   $("privacy-note").textContent = Sync.isConfigured(settings)
     ? "Données mémorisées dans ce navigateur. La synchro passe uniquement par votre relais."
     : "Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.";
@@ -576,9 +580,17 @@ async function syncNow({ auto = false, fresh = false } = {}) {
       } catch (err) {
         notes.push(`addon illisible (${err.message})`);
       }
+    } else if (result.addonError?.status === 404) {
+      /*
+        404 = le PC n'a encore envoyé aucun fichier. C'est normal si on
+        n'utilise que l'API Battle.net : ce n'est pas une erreur, on le
+        signale seulement discrètement sous la barre d'outils.
+      */
+      addonMissing = true;
     } else if (result.addonError) {
       notes.push(`addon : ${result.addonError.message}`);
     }
+    if (result.addon) addonMissing = false;
     if (result.api) {
       state.api = result.api;
       const missing = Object.keys(result.api.errors ?? {});
@@ -590,7 +602,8 @@ async function syncNow({ auto = false, fresh = false } = {}) {
     if (ok) state.lastSync = Date.now();
     save();
     render();
-    if (!auto || !ok) showMessage(`${ok ? "Synchronisé" : "Échec de la synchro"} : ${notes.join(" · ")}.`, !ok);
+    // notes ne peut être vide que si le seul souci est l'absence de fichier de l'addon.
+    if ((!auto || !ok) && notes.length) showMessage(`${ok ? "Synchronisé" : "Échec de la synchro"} : ${notes.join(" · ").replace(/\.+$/, "")}.`, !ok);
   } finally {
     syncing = false;
     renderSyncStatus();

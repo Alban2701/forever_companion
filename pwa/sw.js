@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v2";
+const CACHE_VERSION = "fc-v3";
 
 const APP_SHELL = [
   "./",
