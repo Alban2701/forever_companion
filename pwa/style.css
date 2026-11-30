@@ -30,6 +30,8 @@
 }
 
 * { box-sizing: border-box; }
+/* L'attribut hidden doit toujours l'emporter (sinon .btn { display: inline-flex } l'annule) */
+[hidden] { display: none !important; }
 
 html { scroll-behavior: smooth; scroll-padding-top: 120px; }
 
@@ -115,11 +117,15 @@ select, .search {
 }
 .search { width: 100%; margin-bottom: 10px; }
 
-.tabs {
-  position: sticky; top: 57px; z-index: 5;
-  display: flex; gap: 6px; overflow-x: auto;
-  padding: 8px 0; margin-bottom: 8px;
+.tabs-bar {
+  /* 57 px = hauteur de la barre du haut ; + la zone de l'encoche sur iPhone */
+  position: sticky; top: calc(57px + env(safe-area-inset-top)); z-index: 5;
+  margin-bottom: 8px;
   background: var(--bg);
+}
+.tabs {
+  display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 0;
   scrollbar-width: none;
 }
 .tabs a {
@@ -170,6 +176,7 @@ summary { cursor: pointer; color: var(--gold); }
 .quest { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .quest:last-child { border-bottom: 0; }
 .quest-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.quest-head .qty { margin-left: auto; } /* niveau de métier, réputation : calés à droite */
 .quest-title { font-weight: bold; }
 .badge { font-size: 0.75rem; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .badge.done { color: var(--fel); }
@@ -195,6 +202,7 @@ summary { cursor: pointer; color: var(--gold); }
 .hero { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
 .hero .hero-sub { margin-bottom: 0; }
 .hero-title { margin: 0; color: var(--gold); font-size: 0.9rem; }
+.avatar:not(.loaded) { display: none; }
 .avatar { border-radius: 50%; border: 2px solid var(--gold-dark); flex-shrink: 0; object-fit: cover; }
 .rep { width: 100%; }
 .rep-list li { display: block; }
@@ -222,10 +230,82 @@ summary { cursor: pointer; color: var(--gold); }
 @media (min-width: 720px) {
   .grid { grid-template-columns: 1fr 1fr; }
   .card-wide { grid-column: 1 / -1; }
-  .tabs { top: 57px; }
+  .tabs-bar { top: calc(57px + env(safe-area-inset-top)); }
 }
 @media (min-width: 1024px) {
   .grid { grid-template-columns: repeat(3, 1fr); }
   #sheet { grid-column: span 1; }
   #inventory { grid-row: span 2; }
 }
+
+/* ======================================================================
+   Téléphone
+   Tout ce qui suit ne s'applique qu'aux petits écrans (max-width) ou aux
+   écrans tactiles (pointer: coarse = doigt plutôt que souris).
+   ====================================================================== */
+
+/* Icônes des boutons */
+.icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.btn .icon + .btn-label { margin-left: 6px; }
+.btn.is-syncing .icon { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn.is-syncing .icon { animation: none; } }
+
+/* Pas de flash gris au toucher (iOS / Android) */
+button, a, label, summary { -webkit-tap-highlight-color: transparent; }
+
+/* Onglets : fondu à droite pour montrer qu'on peut les faire défiler */
+.tabs { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 24px; }
+@media (min-width: 900px) { .tabs { -webkit-mask-image: none; mask-image: none; } }
+
+/* Fenêtres : jamais plus hautes que l'écran, contenu qui défile */
+.dialog { max-height: calc(100dvh - 32px); overflow-y: auto; }
+
+@media (max-width: 559px) {
+  :root { --gutter: 12px; }
+
+  /* Barre du haut : logo seul et boutons en icônes */
+  .brand span, .btn-label { display: none; }
+  .topbar { gap: 6px; }
+  .topbar-actions { gap: 6px; }
+  .topbar-actions .btn { width: 44px; padding: 0; }
+  .btn .icon + .btn-label { margin-left: 0; }
+
+  main { padding: 10px var(--gutter) var(--gutter); }
+  .card { padding: 12px; }
+  h2 { font-size: 1rem; margin-bottom: 10px; }
+  .hero-name { font-size: 1.25rem; }
+  .avatar { width: 48px; height: 48px; }
+
+  .message { padding: 8px 12px; font-size: 0.9rem; }
+  .toolbar { margin-top: 8px; }
+  .char-picker, .char-picker select { width: 100%; }
+
+  /* Équipement : emplacement au-dessus, objet en dessous */
+  #equipment .list li { flex-direction: column; align-items: flex-start; gap: 0; }
+  #equipment .list .value { text-align: left; }
+
+  /* Fiche : colonne des libellés plus étroite */
+  .stats { gap: 4px 10px; font-size: 0.95rem; }
+
+  /* Fenêtres en plein largeur, boutons en grille */
+  .dialog { width: calc(100vw - 16px); max-width: none; margin: auto; padding: 14px; }
+  .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .dialog-actions .btn-primary { grid-column: 1 / -1; order: -1; }
+  #share-btn, #share-copy { grid-column: 1 / -1; }
+  .qr { width: min(240px, 100%); }
+}
+
+@media (pointer: coarse) {
+  /* Le glisser-déposer n'existe pas au doigt : la zone de dépôt réduite est inutile */
+  .dropzone.compact { display: none; }
+  .btn { min-height: 44px; }
+  /* barre du haut plus haute (boutons de 44 px) : les onglets se calent dessous */
+  .tabs-bar { top: calc(61px + env(safe-area-inset-top)); }
+  /* 16 px minimum : en dessous, l'iPhone zoome tout seul en touchant le champ */
+  input, select, .search { font-size: 16px; }
+  .field input, select, .search { min-height: 44px; }
+  .list li { padding: 9px 0; }
+  summary { padding: 4px 0; }
+}
+

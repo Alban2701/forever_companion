@@ -105,11 +105,19 @@ function formatDate(entry) {
   return entry?.exportedAtText ?? "date inconnue";
 }
 
+/*
+  Les messages de réussite disparaissent seuls après 6 s (sur téléphone,
+  ils prennent beaucoup de place) ; les erreurs restent affichées.
+  clearTimeout annule le minuteur du message précédent.
+*/
+let messageTimer = null;
 function showMessage(text, isError = false) {
   const m = $("message");
   m.textContent = text;
   m.classList.toggle("error", isError);
   m.hidden = !text;
+  clearTimeout(messageTimer);
+  if (text && !isError) messageTimer = setTimeout(() => { m.hidden = true; }, 6000);
 }
 
 /* ======================================================================
@@ -356,7 +364,11 @@ function renderSheet(c) {
   */
   const avatarUrl = c.media?.avatar ?? c.media?.inset;
   const avatar = avatarUrl ? el("img", { class: "avatar", src: avatarUrl, alt: "", width: 56, height: 56, referrerpolicy: "no-referrer", loading: "lazy" }) : null;
-  if (avatar) avatar.addEventListener("error", () => avatar.remove());
+  // L'image reste invisible tant qu'elle n'est pas chargée (pas de cercle vide).
+  if (avatar) {
+    avatar.addEventListener("load", () => avatar.classList.add("loaded"));
+    avatar.addEventListener("error", () => avatar.remove());
+  }
 
   fill("sheet",
     sourceLine("identity"),
@@ -541,7 +553,9 @@ function renderSyncStatus() {
   const settings = Sync.loadSettings();
   const btn = $("sync-btn");
   btn.disabled = syncing;
-  btn.textContent = syncing ? "Synchro…" : "Synchroniser";
+  // On ne change que le texte : l'icône (un <svg>) reste en place et tourne pendant la synchro.
+  btn.querySelector(".btn-label").textContent = syncing ? "Synchro…" : "Synchroniser";
+  btn.classList.toggle("is-syncing", syncing);
   btn.hidden = !Sync.isConfigured(settings);
   $("sync-status").textContent = [
     state.lastSync ? `Dernière synchro : ${Sync.timeAgo(state.lastSync / 1000)}` : "",
