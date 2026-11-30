@@ -114,7 +114,7 @@ Toujours dans **Settings** du Worker, section **Variables and Secrets**, bouton 
 | `BNET_CLIENT_SECRET` | **Secret** | le Client Secret Battle.net |
 | `SYNC_TOKEN` | **Secret** | le jeton de l'étape 2 |
 | `ALLOWED_ORIGINS` | Text | l'adresse de votre PWA, **sans chemin ni `/` final**, ex. `https://alban2701.github.io`. Plusieurs adresses : séparez-les par des virgules (ajoutez `http://localhost:8000` pour vos essais sur PC). |
-| `ALLOWED_CHARACTERS` | Text | facultatif mais conseillé : `Brêle Étendard` (le relais refusera les autres noms) |
+| `ALLOWED_CHARACTERS` | Text | facultatif : `Brêle Étendard`, les noms lisibles **sans jeton** avec `PUBLIC_READ` (avec le jeton, tous les personnages restent lisibles) |
 | `PUBLIC_READ` | Text | facultatif : `true` pour lire Battle.net **sans jeton** (voir ci-dessous) |
 
 **Lecture sans jeton (`PUBLIC_READ`)**. Les données Battle.net d'un
@@ -263,7 +263,7 @@ perdez le téléphone, ou si quelqu'un a vu le QR code, changez
 | `relais injoignable (... origine non autorisée)` | adresse du relais fausse, hors ligne, ou adresse de la PWA absente de `ALLOWED_ORIGINS` | vérifiez l'adresse ; `ALLOWED_ORIGINS` = `https://xxx.github.io` sans chemin |
 | `Battle.net refuse la clé` | Client ID ou Secret faux | recopiez-les dans les secrets du Worker |
 | `Personnage « ... » introuvable` | nom mal écrit, personnage sous le niveau 10, ou créé il y a moins de 40 min | vérifiez l'orthographe exacte avec les accents |
-| `non autorisé (variable ALLOWED_CHARACTERS)` | nom absent de la liste | ajoutez-le à `ALLOWED_CHARACTERS` |
+| `non autorisé (variable ALLOWED_CHARACTERS)` | lecture sans jeton d'un nom absent de la liste | ajoutez-le à `ALLOWED_CHARACTERS`, ou indiquez le jeton dans les réglages |
 | `Aucun fichier reçu du PC` | le script PC n'a encore rien envoyé | `python3 tools/sync/push_savedvariables.py --once` |
 | `Liaison KV ADDON_KV manquante` | étape 4.2 incomplète | nom de variable exactement `ADDON_KV` |
 | `sections manquantes : ...` | Battle.net ne fournit pas cette partie pour Forever | normal si cela persiste ; regardez `?raw=1` |

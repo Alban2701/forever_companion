@@ -236,10 +236,11 @@
       assert((await r.json()).error.includes("BNET_CLIENT_ID"));
     });
 
-    test("ALLOWED_CHARACTERS bloque les autres personnages", async () => {
+    test("avec le jeton, ALLOWED_CHARACTERS ne bloque aucun personnage", async () => {
       mockBattleNet();
-      const env = makeEnv({ ALLOWED_CHARACTERS: "Brêle Étendard" });
-      assertEqual((await call("/api/character/autre-perso", env, { headers: AUTH })).status, 403);
+      const env = makeEnv({ ALLOWED_CHARACTERS: "Brêle Étendard", PUBLIC_READ: "true" });
+      // 404 = la requête est bien allée jusqu'au (faux) Battle.net, elle n'a pas été bloquée (403)
+      assertEqual((await call("/api/character/autre-perso", env, { headers: AUTH })).status, 404);
       assertEqual((await call("/api/character/BRÊLE-ÉTENDARD", env, { headers: AUTH })).status, 200);
     });
 

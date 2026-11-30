@@ -20,7 +20,8 @@
   Configuration dans le tableau de bord Cloudflare (voir docs/SYNC.md) :
     Secrets   : BNET_CLIENT_ID, BNET_CLIENT_SECRET, SYNC_TOKEN
     Variables : ALLOWED_ORIGINS     adresses autorisées de la PWA, séparées par des virgules
-                ALLOWED_CHARACTERS  (facultatif) noms autorisés, séparés par des virgules
+                ALLOWED_CHARACTERS  (facultatif) noms lisibles SANS jeton, séparés par des virgules
+                                    (avec le jeton, tous les personnages sont lisibles)
                 PUBLIC_READ         (facultatif) "true" : lecture Battle.net SANS jeton,
                                     pour les seuls personnages de ALLOWED_CHARACTERS
                 BNET_REGION         (facultatif) "eu" par défaut
@@ -431,8 +432,12 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   const slug = characterSlug(name);
   if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
 
+  /*
+    La liste ALLOWED_CHARACTERS ne limite que la lecture SANS jeton
+    (PUBLIC_READ). Avec le jeton, on peut consulter n'importe quel personnage.
+  */
   const allowedChars = list(env.ALLOWED_CHARACTERS).map(characterSlug);
-  if (allowedChars.length && !allowedChars.includes(slug)) {
+  if (!authenticated && !allowedChars.includes(slug)) {
     throw new HttpError(403, `Personnage « ${slug} » non autorisé (variable ALLOWED_CHARACTERS).`);
   }
 
