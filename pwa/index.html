@@ -95,15 +95,20 @@
         <input name="character" type="text" placeholder="Brêle Étendard" autocomplete="off">
       </label>
       <label class="field">
-        <span>Jeton de synchro (celui du secret SYNC_TOKEN)</span>
+        <span>Jeton de synchro (facultatif si le relais autorise la lecture seule)</span>
         <input name="token" type="password" autocomplete="off" spellcheck="false">
       </label>
       <label class="field-inline">
         <input name="auto" type="checkbox"> Synchroniser à l'ouverture de l'appli
       </label>
-      <p class="muted small">Le jeton reste dans ce navigateur. Guide complet : <code>docs/SYNC.md</code>.</p>
+      <label class="field">
+        <span>Ou collez un lien de configuration</span>
+        <input name="setupLink" type="url" placeholder="https://…#fc-setup?…" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="muted small">Le jeton reste dans ce navigateur. Le secret Battle.net, lui, n'est jamais demandé ici : il reste sur Cloudflare. Guide : <code>docs/SYNC.md</code>.</p>
       <p id="settings-test" class="muted small" role="status"></p>
       <div class="dialog-actions">
+        <button id="share-btn" class="btn btn-ghost" type="button" hidden>Configurer un autre appareil</button>
         <button id="settings-test-btn" class="btn btn-ghost" type="button">Tester</button>
         <button id="settings-cancel" class="btn btn-ghost" type="button">Annuler</button>
         <button class="btn btn-primary" type="submit">Enregistrer</button>
@@ -111,8 +116,26 @@
     </form>
   </dialog>
 
+  <!-- QR code pour configurer un téléphone sans rien taper -->
+  <dialog id="share-dialog" class="dialog" aria-labelledby="share-title">
+    <h2 id="share-title">Configurer un autre appareil</h2>
+    <p class="small">Scannez ce code avec l'appareil photo du téléphone, puis acceptez la configuration.</p>
+    <div id="share-qr" class="qr-box"></div>
+    <p id="share-local" class="message error small" hidden>Cette page est ouverte en local : le lien pointe vers ce PC. Ouvrez plutôt la PWA publiée (GitHub Pages) pour générer le code.</p>
+    <p id="share-token-note" class="muted small">Ce code contient votre jeton de synchro : ne le montrez ni ne l'envoyez à personne d'autre.</p>
+    <label class="field">
+      <span>Ou envoyez-vous ce lien</span>
+      <input id="share-link" type="text" readonly>
+    </label>
+    <div class="dialog-actions">
+      <button id="share-copy" class="btn btn-ghost" type="button">Copier le lien</button>
+      <button id="share-close" class="btn btn-primary" type="button">Fermer</button>
+    </div>
+  </dialog>
+
   <!-- Ordre important : le parseur et sync.js doivent être chargés avant app.js -->
   <script src="lua-parser.js"></script>
+  <script src="vendor/qrcode.js"></script>
   <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>

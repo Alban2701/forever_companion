@@ -135,7 +135,7 @@
       mockBattleNet();
       const r = await call("/api/health", makeEnv(), { headers: AUTH });
       const body = await r.json();
-      assertEqual(body, { ok: true, battlenet: true, kv: true, namespace: "profile-forever-eu", region: "eu" });
+      assertEqual(body, { ok: true, authenticated: true, publicRead: false, battlenet: true, kv: true, namespace: "profile-forever-eu", region: "eu" });
       assert(!JSON.stringify(body).includes("secret"), "aucun secret dans la réponse");
     });
 
@@ -266,6 +266,34 @@
       const r = await call("/api/health", { ...makeEnv(), SYNC_TOKEN: undefined }, { headers: AUTH });
       assertEqual(r.status, 500);
       assert((await r.json()).error.includes("SYNC_TOKEN"));
+    });
+
+    test("lecture publique : personnage autorisé sans jeton, cache imposé", async () => {
+      mockBattleNet();
+      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Brêle Étendard" });
+      assertEqual((await call("/api/character/brêle-étendard", env)).status, 200);
+      const n = calls.length;
+      const again = await call("/api/character/brêle-étendard?fresh=1", env);
+      assertEqual(again.headers.get("X-Cache"), "HIT", "?fresh=1 ignoré sans jeton");
+      assertEqual(calls.length, n);
+      const raw = await (await call("/api/character/brêle-étendard?raw=1", env)).json();
+      assertEqual(raw.source, "battlenet", "?raw=1 ignoré sans jeton");
+      assertEqual((await call("/api/character/autre", env)).status, 403);
+      const health = await (await call("/api/health", env)).json();
+      assertEqual([health.authenticated, health.publicRead], [false, true]);
+    });
+
+    test("lecture publique : addon toujours protégé, mauvais jeton refusé", async () => {
+      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Brêle Étendard" });
+      assertEqual((await call("/api/addon", env)).status, 401);
+      assertEqual((await call("/api/addon", env, { method: "PUT", body: LUA })).status, 401);
+      assertEqual((await call("/api/character/brêle-étendard", env, { headers: { Authorization: "Bearer faux" } })).status, 401);
+    });
+
+    test("lecture publique inactive sans ALLOWED_CHARACTERS", async () => {
+      mockBattleNet();
+      const env = makeEnv({ PUBLIC_READ: "true" });
+      assertEqual((await call("/api/character/brêle-étendard", env)).status, 401);
     });
 
     test("route inconnue : 404", async () => {

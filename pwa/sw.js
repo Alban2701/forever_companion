@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v3";
+const CACHE_VERSION = "fc-v4";
 
 const APP_SHELL = [
   "./",
@@ -24,6 +24,7 @@ const APP_SHELL = [
   "app.js",
   "lua-parser.js",
   "sync.js",
+  "vendor/qrcode.js",
   "manifest.json",
   "icons/icon.svg",
   "icons/icon-192.png",

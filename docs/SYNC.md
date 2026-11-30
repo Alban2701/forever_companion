@@ -115,6 +115,16 @@ Toujours dans **Settings** du Worker, section **Variables and Secrets**, bouton 
 | `SYNC_TOKEN` | **Secret** | le jeton de l'étape 2 |
 | `ALLOWED_ORIGINS` | Text | l'adresse de votre PWA, **sans chemin ni `/` final**, ex. `https://alban2701.github.io`. Plusieurs adresses : séparez-les par des virgules (ajoutez `http://localhost:8000` pour vos essais sur PC). |
 | `ALLOWED_CHARACTERS` | Text | facultatif mais conseillé : `Brêle Étendard` (le relais refusera les autres noms) |
+| `PUBLIC_READ` | Text | facultatif : `true` pour lire Battle.net **sans jeton** (voir ci-dessous) |
+
+**Lecture sans jeton (`PUBLIC_READ`)**. Les données Battle.net d'un
+personnage sont publiques de toute façon (comme sur l'Armurerie). Avec
+`PUBLIC_READ` = `true`, le relais les sert sans jeton, mais uniquement
+pour les noms de `ALLOWED_CHARACTERS` (obligatoire, sinon l'option est
+ignorée) et toujours via le cache de 10 minutes : personne ne peut user
+votre clé Battle.net. Le fichier de l'addon (sacs, or) et l'envoi depuis
+le PC exigent toujours le jeton. Pratique si vous n'utilisez que l'API :
+sur le téléphone, il suffit alors de l'adresse du relais et du nom.
 
 Variables facultatives (valeurs par défaut entre parenthèses) :
 `BNET_REGION` (`eu`), `BNET_NAMESPACE` (`profile-forever-eu`),
@@ -196,16 +206,42 @@ Le script vérifie le fichier toutes les 5 secondes et l'envoie dès que le
 jeu l'a réécrit (déconnexion ou `/reload`). En cas de coupure réseau, il
 réessaie de plus en plus espacé (jusqu'à 5 minutes).
 
-## 6. Configurer la PWA sur le téléphone
+## 6. Configurer la PWA (PC puis téléphone)
 
-La PWA doit être servie en HTTPS (GitHub Pages, voir le README section 9)
-et son adresse doit figurer dans `ALLOWED_ORIGINS`.
+La PWA doit être servie en HTTPS (GitHub Pages :
+<https://alban2701.github.io/forever_companion/>) et son adresse doit
+figurer dans `ALLOWED_ORIGINS` (`https://alban2701.github.io`).
 
-1. Ouvrez la PWA, touchez **⚙**.
+> Le **secret Battle.net** ne se saisit jamais dans la PWA, ni sur PC ni
+> sur téléphone : il reste uniquement dans Cloudflare. La PWA ne connaît
+> que l'adresse du relais, le nom du personnage et, si vous l'utilisez,
+> le jeton de synchro.
+
+**Sur le PC** (une seule fois, on y a un clavier) :
+
+1. Ouvrez la PWA publiée, touchez **⚙**.
 2. Remplissez l'adresse du relais, le nom du personnage (`Brêle Étendard`)
-   et le jeton de synchro.
+   et le jeton de synchro (facultatif avec `PUBLIC_READ`).
 3. **Tester** doit afficher « Relais OK · clé Battle.net : présente · stockage KV : présent ».
 4. **Enregistrer** : une première synchro se lance.
+
+**Sur le téléphone, sans rien taper** :
+
+1. Sur le PC : **⚙** puis **Configurer un autre appareil**. Un QR code s'affiche.
+2. Scannez-le avec l'appareil photo du téléphone et ouvrez le lien.
+3. Confirmez « Configurer la synchro avec le relais ... ? ». C'est tout.
+
+Le lien contient les réglages après le `#` de l'adresse : cette partie
+n'est jamais envoyée à GitHub, et la PWA l'efface de l'adresse dès
+qu'elle l'a lue. À défaut de QR code, « Copier le lien » permet de se
+l'envoyer (dans une note à soi-même par exemple), puis de le coller dans
+le champ « Ou collez un lien de configuration » des réglages.
+
+**iPhone** : l'appli installée sur l'écran d'accueil a sa propre mémoire,
+séparée de Safari. Scannez donc le QR code **avant** d'installer l'appli
+(Partager puis « Sur l'écran d'accueil » depuis la page déjà configurée),
+ou collez le lien dans les réglages de l'appli installée. Sur Android
+(Chrome), l'appli installée et le navigateur partagent les réglages.
 
 Ensuite :
 
@@ -216,8 +252,8 @@ Ensuite :
 - hors ligne, l'appli affiche les dernières données reçues.
 
 Le jeton est gardé dans le navigateur du téléphone uniquement. Si vous
-perdez le téléphone, changez `SYNC_TOKEN` sur Cloudflare puis sur le PC
-(`--setup`).
+perdez le téléphone, ou si quelqu'un a vu le QR code, changez
+`SYNC_TOKEN` sur Cloudflare puis sur le PC (`--setup`) et dans la PWA.
 
 ## 7. En cas de problème
 

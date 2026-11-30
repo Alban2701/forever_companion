@@ -213,6 +213,8 @@ summary { cursor: pointer; color: var(--gold); }
 }
 .field input:focus-visible { outline: 2px solid var(--fel); outline-offset: 1px; }
 .field-inline { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.qr-box { display: flex; justify-content: center; margin: 8px 0 12px; }
+.qr { width: min(260px, 100%); height: auto; border-radius: 8px; image-rendering: pixelated; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .footer { text-align: center; margin: 24px 0 8px; }
 

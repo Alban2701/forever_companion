@@ -43,6 +43,7 @@ forever-companion/
 │   ├── app.js                     logique de l'appli (chargement, mémorisation, rendu)
 │   ├── lua-parser.js              parseur Lua minimal (SavedVariables vers objet JS)
 │   ├── sync.js                    synchro avec le relais et fusion addon + Battle.net
+│   ├── vendor/qrcode.js           bibliothèque QR code (MIT, copiée telle quelle)
 │   ├── manifest.json              rend l'appli installable
 │   ├── sw.js                      service worker : cache hors ligne
 │   ├── demo/ForeverCompanion.lua  fichier d'exemple (données fictives)

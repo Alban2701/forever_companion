@@ -118,6 +118,29 @@
       assertEqual(S.timeAgo(null, now), "date inconnue");
     });
 
+    test("lien de configuration : aller-retour avec accents et jeton", () => {
+      const link = S.buildSetupLink("https://alban2701.github.io/forever_companion/", { relayUrl: "https://r.example", character: "Brêle Étendard", token: "a&b=c" });
+      assert(link.startsWith("https://alban2701.github.io/forever_companion/#fc-setup?"), link);
+      assertEqual(S.parseSetupLink(link), { relayUrl: "https://r.example", character: "Brêle Étendard", token: "a&b=c" });
+      assertEqual(S.parseSetupLink(new URL(link).hash), S.parseSetupLink(link));
+    });
+
+    test("lien de configuration : sans jeton, et adresses refusées", () => {
+      const link = S.buildSetupLink("https://x.example/", { relayUrl: "https://r.example", character: "Brêle" });
+      assertEqual(S.parseSetupLink(link).token, "");
+      assert(!link.includes("token="));
+      assertEqual(S.parseSetupLink("https://x.example/#fc-setup?relay=http%3A%2F%2Fpirate.example"), null);
+      assertEqual(S.parseSetupLink("https://x.example/#fc-setup?relay=javascript%3Aalert(1)"), null);
+      assertEqual(S.parseSetupLink("https://x.example/#reputations"), null);
+    });
+
+    test("configuré avec jeton, ou avec seulement le personnage", () => {
+      assert(S.isConfigured({ relayUrl: "https://r", token: "t" }));
+      assert(S.isConfigured({ relayUrl: "https://r", character: "Brêle" }));
+      assert(!S.isConfigured({ relayUrl: "https://r" }));
+      assert(!S.isConfigured({ character: "Brêle", token: "t" }));
+    });
+
     test("réglages : nettoyage de l'adresse", () => {
       const before = localStorage.getItem("foreverCompanion:settings");
       try {

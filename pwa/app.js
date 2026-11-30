@@ -580,7 +580,7 @@ async function syncNow({ auto = false, fresh = false } = {}) {
       } catch (err) {
         notes.push(`addon illisible (${err.message})`);
       }
-    } else if (result.addonError?.status === 404) {
+    } else if (result.addonSkipped || result.addonError?.status === 404) {
       /*
         404 = le PC n'a encore envoyé aucun fichier. C'est normal si on
         n'utilise que l'API Battle.net : ce n'est pas une erreur, on le
@@ -622,8 +622,96 @@ function openSettings() {
   form.character.value = s.character;
   form.token.value = s.token;
   form.auto.checked = s.auto;
+  form.setupLink.value = "";
   $("settings-test").textContent = "";
+  $("share-btn").hidden = !Sync.isConfigured(s);
   $("settings-dialog").showModal();
+}
+
+/* ======================================================================
+   Configurer un autre appareil (QR code)
+   ====================================================================== */
+
+/*
+  Dessine le QR code en SVG. La bibliothèque qrcode (pwa/vendor/qrcode.js)
+  calcule la grille de carrés noirs et blancs ; on la dessine nous-mêmes
+  avec createElementNS (les éléments SVG ont besoin de leur "espace de
+  noms", d'où le NS) : un seul <path> qui contient tous les carrés noirs.
+*/
+function qrSvg(text) {
+  const qr = window.qrcode(0, "M"); // 0 = taille choisie automatiquement, M = correction d'erreurs moyenne
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const margin = 4; // marge blanche obligatoire autour d'un QR code
+  let d = "";
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (qr.isDark(y, x)) d += `M${x + margin} ${y + margin}h1v1h-1z`;
+    }
+  }
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  const size = n + 2 * margin;
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.setAttribute("class", "qr");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "QR code de configuration");
+  const bg = document.createElementNS(NS, "rect");
+  bg.setAttribute("width", size); bg.setAttribute("height", size); bg.setAttribute("fill", "#fff");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", d); path.setAttribute("fill", "#000");
+  svg.append(bg, path);
+  return svg;
+}
+
+// Adresse de la PWA elle-même, sans "#..." ni "?..." (ex. https://x.github.io/forever_companion/).
+const pageUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
+
+function openShare() {
+  const settings = Sync.loadSettings();
+  const link = Sync.buildSetupLink(pageUrl(), settings);
+  $("share-qr").replaceChildren(qrSvg(link));
+  $("share-link").value = link;
+  $("share-copy").textContent = "Copier le lien";
+  $("share-local").hidden = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  $("share-token-note").hidden = !settings.token;
+  $("settings-dialog").close();
+  $("share-dialog").showModal();
+}
+
+async function copyShareLink() {
+  try {
+    // navigator.clipboard n'existe qu'en HTTPS ou sur localhost.
+    await navigator.clipboard.writeText($("share-link").value);
+    $("share-copy").textContent = "Copié";
+  } catch {
+    $("share-link").select(); // à défaut, on sélectionne le texte pour un copier manuel
+  }
+}
+
+/*
+  Au démarrage : si l'adresse contient un lien de configuration
+  (#fc-setup?...), on l'efface aussitôt de l'adresse (history.replaceState
+  remplace l'adresse sans recharger la page, et sans laisser l'ancienne
+  dans l'historique), puis on demande confirmation avant d'enregistrer.
+  La confirmation évite qu'un lien piégé redirige l'appli vers un autre relais.
+*/
+function applySetupLinkFromUrl() {
+  const setup = Sync.parseSetupLink(location.hash);
+  if (!location.hash.startsWith("#fc-setup")) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!setup) {
+    showMessage("Lien de configuration invalide (l'adresse du relais doit commencer par https://).", true);
+    return false;
+  }
+  const host = new URL(setup.relayUrl).host;
+  const who = setup.character ? ` pour « ${setup.character} »` : "";
+  if (!window.confirm(`Configurer la synchro avec le relais ${host}${who} ?`)) return false;
+  Sync.saveSettings({ ...Sync.loadSettings(), ...setup, auto: true });
+  state.lastSync = null; // force une synchro immédiate
+  showMessage("Synchro configurée sur cet appareil.");
+  return true;
 }
 
 async function testRelay() {
@@ -632,10 +720,12 @@ async function testRelay() {
   const relayUrl = form.relayUrl.value.trim().replace(/\/+$/, "");
   out.textContent = "Test en cours…";
   try {
-    const response = await fetch(`${relayUrl}/api/health`, { headers: { Authorization: `Bearer ${form.token.value.trim()}` }, cache: "no-store" });
+    const token = form.token.value.trim();
+    const response = await fetch(`${relayUrl}/api/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-    out.textContent = `Relais OK · clé Battle.net : ${data.battlenet ? "présente" : "MANQUANTE"} · stockage KV : ${data.kv ? "présent" : "MANQUANT"}`;
+    out.textContent = `Relais OK · clé Battle.net : ${data.battlenet ? "présente" : "MANQUANTE"} · stockage KV : ${data.kv ? "présent" : "MANQUANT"}`
+      + (data.authenticated === false ? " · sans jeton : Battle.net seul (pas de sacs ni d'or)" : "");
   } catch (err) {
     out.textContent = `Échec : ${err instanceof TypeError ? "relais injoignable (adresse, réseau ou ALLOWED_ORIGINS)" : err.message}`;
   }
@@ -646,6 +736,20 @@ function setupSync() {
   $("settings-btn").addEventListener("click", openSettings);
   $("settings-test-btn").addEventListener("click", testRelay);
   $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
+  $("share-btn").addEventListener("click", openShare);
+  $("share-copy").addEventListener("click", copyShareLink);
+  $("share-close").addEventListener("click", () => $("share-dialog").close());
+  // Coller un lien de configuration remplit les champs tout seul.
+  $("settings-form").setupLink.addEventListener("input", (e) => {
+    const setup = Sync.parseSetupLink(e.target.value);
+    if (!setup) return;
+    const form = $("settings-form");
+    form.relayUrl.value = setup.relayUrl;
+    form.character.value = setup.character;
+    form.token.value = setup.token;
+    e.target.value = "";
+    $("settings-test").textContent = "Lien reconnu : vérifiez puis enregistrez.";
+  });
   $("settings-form").addEventListener("submit", () => {
     const form = $("settings-form");
     Sync.saveSettings({
@@ -667,6 +771,7 @@ function setupSync() {
     if (state.lastSync && Date.now() - state.lastSync < AUTO_SYNC_MIN_INTERVAL) return;
     syncNow({ auto: true });
   };
+  applySetupLinkFromUrl();
   document.addEventListener("visibilitychange", autoSync);
   window.addEventListener("online", autoSync);
   autoSync();

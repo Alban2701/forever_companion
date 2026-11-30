@@ -51,7 +51,43 @@
     return clean;
   }
 
-  const isConfigured = (s) => Boolean(s.relayUrl && s.token);
+  /*
+    Configuré = on connaît le relais, et soit le jeton (accès complet),
+    soit au moins le personnage (lecture Battle.net seule, si le relais
+    l'autorise avec PUBLIC_READ, voir docs/SYNC.md).
+  */
+  const isConfigured = (s) => Boolean(s.relayUrl && (s.token || s.character));
+
+  /* ------------------------------------------------------------------
+     Lien de configuration (QR code)
+     Les réglages sont placés après le "#" de l'adresse : cette partie
+     (le "fragment") reste dans le navigateur et n'est JAMAIS envoyée au
+     serveur qui héberge la PWA. Exemple :
+       https://x.github.io/forever_companion/#fc-setup?relay=...&character=...&token=...
+     ------------------------------------------------------------------ */
+
+  const SETUP_PREFIX = "#fc-setup?";
+
+  function buildSetupLink(pageUrl, settings) {
+    const url = new URL(pageUrl);
+    // URLSearchParams encode les caractères spéciaux (accents, espaces, "&"...).
+    const params = new URLSearchParams({ relay: settings.relayUrl, character: settings.character ?? "" });
+    if (settings.token) params.set("token", settings.token);
+    url.hash = SETUP_PREFIX.slice(1) + params.toString();
+    return url.href;
+  }
+
+  // Accepte une adresse complète ou juste "#fc-setup?...". Renvoie null si ce n'en est pas une.
+  function parseSetupLink(text) {
+    const raw = String(text ?? "").trim();
+    const i = raw.indexOf(SETUP_PREFIX);
+    if (i < 0) return null;
+    const params = new URLSearchParams(raw.slice(i + SETUP_PREFIX.length));
+    const relayUrl = (params.get("relay") ?? "").trim().replace(/\/+$/, "");
+    // Sécurité : uniquement une adresse https (ou localhost pour les essais).
+    if (!/^https:\/\/[^\s/]+/.test(relayUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(relayUrl)) return null;
+    return { relayUrl, character: (params.get("character") ?? "").trim(), token: (params.get("token") ?? "").trim() };
+  }
 
   // Même règle que le relais : "Brêle Étendard" -> "brêle-étendard".
   function characterSlug(name) {
@@ -72,7 +108,8 @@
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
       const response = await fetch(settings.relayUrl + path, {
-        headers: { Authorization: `Bearer ${settings.token}` },
+        // Sans jeton, on n'envoie pas d'en-tête Authorization (lecture seule).
+        headers: settings.token ? { Authorization: `Bearer ${settings.token}` } : {},
         signal: controller.signal,
         cache: "no-store",
       });
@@ -112,11 +149,13 @@
   */
   async function syncAll(settings, options) {
     const [addon, api] = await Promise.allSettled([
-      fetchAddon(settings),
+      // Sans jeton, le fichier de l'addon (sacs, or) n'est pas accessible : on ne le demande pas.
+      settings.token ? fetchAddon(settings) : Promise.resolve(null),
       settings.character ? fetchCharacter(settings, options) : Promise.reject(new Error("aucun personnage indiqué")),
     ]);
     return {
       addon: addon.status === "fulfilled" ? addon.value : null,
+      addonSkipped: !settings.token,
       addonError: addon.status === "rejected" ? addon.reason : null,
       api: api.status === "fulfilled" ? api.value : null,
       apiError: api.status === "rejected" ? api.reason : null,
@@ -236,7 +275,7 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, characterSlug,
+    loadSettings, saveSettings, isConfigured, characterSlug, buildSetupLink, parseSetupLink,
     fetchAddon, fetchCharacter, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,
   };

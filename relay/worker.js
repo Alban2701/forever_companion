@@ -9,7 +9,8 @@
   qui pourrait la lire dans le code source. Ici elle reste sur Cloudflare,
   dans des "secrets" que personne ne peut relire, pas même nous.
 
-  Routes (toutes exigent l'en-tête  Authorization: Bearer <SYNC_TOKEN>) :
+  Routes (exigent l'en-tête  Authorization: Bearer <SYNC_TOKEN>, sauf
+  /api/health et /api/character quand PUBLIC_READ est activé) :
     GET  /api/health                  vérifie la configuration (sans rien révéler)
     GET  /api/character/<nom>         données Battle.net simplifiées (cache 10 min)
          ?fresh=1   ignore le cache   ?raw=1   renvoie les réponses brutes (débogage)
@@ -20,6 +21,8 @@
     Secrets   : BNET_CLIENT_ID, BNET_CLIENT_SECRET, SYNC_TOKEN
     Variables : ALLOWED_ORIGINS     adresses autorisées de la PWA, séparées par des virgules
                 ALLOWED_CHARACTERS  (facultatif) noms autorisés, séparés par des virgules
+                PUBLIC_READ         (facultatif) "true" : lecture Battle.net SANS jeton,
+                                    pour les seuls personnages de ALLOWED_CHARACTERS
                 BNET_REGION         (facultatif) "eu" par défaut
                 BNET_NAMESPACE      (facultatif) "profile-forever-eu" par défaut
                 BNET_LOCALE         (facultatif) "fr_FR" par défaut
@@ -424,7 +427,7 @@ function simplifyCharacter(raw, errors = {}) {
    Routes
    ====================================================================== */
 
-async function handleCharacter(request, env, ctx, name) {
+async function handleCharacter(request, env, ctx, name, authenticated) {
   const slug = characterSlug(name);
   if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
 
@@ -434,7 +437,9 @@ async function handleCharacter(request, env, ctx, name) {
   }
 
   const url = new URL(request.url);
-  if (url.searchParams.get("raw") === "1") {
+  // Sans jeton (lecture publique), on impose le cache : impossible de
+  // forcer des appels répétés à Battle.net avec ?fresh=1 ou ?raw=1.
+  if (url.searchParams.get("raw") === "1" && authenticated) {
     return json(await fetchCharacterRaw(env, slug));
   }
 
@@ -445,7 +450,7 @@ async function handleCharacter(request, env, ctx, name) {
     déconnexion, inutile de l'interroger plus souvent.
   */
   const cacheKey = `bnet:${slug}`;
-  if (env.ADDON_KV && url.searchParams.get("fresh") !== "1") {
+  if (env.ADDON_KV && !(url.searchParams.get("fresh") === "1" && authenticated)) {
     const cached = await env.ADDON_KV.get(cacheKey);
     if (cached) return new Response(cached, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "HIT", "Cache-Control": "no-store" } });
   }
@@ -488,10 +493,12 @@ async function handleAddonPut(request, env) {
   return json({ ok: true, uploadedAt, size: text.length });
 }
 
-function handleHealth(env) {
+function handleHealth(env, authenticated) {
   // On indique seulement si chaque réglage est présent, jamais sa valeur.
   return json({
     ok: true,
+    authenticated,
+    publicRead: publicReadEnabled(env),
     battlenet: Boolean(env.BNET_CLIENT_ID && env.BNET_CLIENT_SECRET),
     kv: Boolean(env.ADDON_KV),
     namespace: conf(env, "BNET_NAMESPACE"),
@@ -499,19 +506,39 @@ function handleHealth(env) {
   });
 }
 
+/*
+  Lecture publique : les données Battle.net d'un personnage sont déjà
+  publiques (comme sur l'Armurerie). Si PUBLIC_READ vaut "true", on les
+  sert sans jeton, mais SEULEMENT si ALLOWED_CHARACTERS est rempli (sinon
+  n'importe qui pourrait utiliser votre clé pour n'importe quel personnage).
+  Le fichier de l'addon (sacs, or) et l'envoi depuis le PC exigent
+  toujours le jeton.
+*/
+function publicReadEnabled(env) {
+  return conf(env, "PUBLIC_READ").toLowerCase() === "true" && list(env.ALLOWED_CHARACTERS).length > 0;
+}
+
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "");
 
-  if (!env.SYNC_TOKEN) throw new HttpError(500, "Secret SYNC_TOKEN manquant sur le relais.");
   const auth = request.headers.get("Authorization") ?? "";
-  if (!safeEqual(auth, `Bearer ${env.SYNC_TOKEN}`)) throw new HttpError(401, "Jeton de synchro invalide.");
+  const authenticated = Boolean(env.SYNC_TOKEN) && safeEqual(auth, `Bearer ${env.SYNC_TOKEN}`);
+  const requireToken = () => {
+    if (authenticated) return;
+    if (!env.SYNC_TOKEN) throw new HttpError(500, "Secret SYNC_TOKEN manquant sur le relais.");
+    throw new HttpError(401, "Jeton de synchro invalide.");
+  };
+  // Un jeton envoyé mais faux est toujours refusé, même en lecture publique.
+  if (auth) requireToken();
+  else if (!publicReadEnabled(env)) requireToken();
 
-  if (path === "/api/health" && request.method === "GET") return handleHealth(env);
+  const m = /^\/api\/character\/([^/]+)$/.exec(path);
+  if (path === "/api/health" && request.method === "GET") return handleHealth(env, authenticated);
+  if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
+  requireToken(); // tout le reste exige le jeton
   if (path === "/api/addon" && request.method === "GET") return handleAddonGet(env);
   if (path === "/api/addon" && request.method === "PUT") return handleAddonPut(request, env);
-  const m = /^\/api\/character\/([^/]+)$/.exec(path);
-  if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]));
   throw new HttpError(404, "Route inconnue.");
 }
 
