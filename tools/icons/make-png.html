@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Générer les icônes PNG</title>
+  <style>
+    body { background: #0f0d0a; color: #ece3cf; font: 15px/1.5 Georgia, serif; padding: 16px; }
+    a { color: #e2bf6b; display: block; margin: 6px 0; }
+    img { margin: 4px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <h1>Générer les icônes PNG depuis les SVG</h1>
+  <p>Servez la racine du dépôt (<code>python -m http.server 8000</code> depuis le dossier du dépôt),
+     ouvrez <code>http://localhost:8000/tools/icons/make-png.html</code>, puis cliquez sur chaque lien
+     et enregistrez le fichier dans <code>pwa/icons/</code>.</p>
+  <div id="out"></div>
+  <script>
+    // On dessine le SVG dans un <canvas> à la taille voulue, puis
+    // canvas.toDataURL() produit une image PNG téléchargeable.
+    const jobs = [
+      ["icon.svg", "icon-192.png", 192],
+      ["icon.svg", "icon-512.png", 512],
+      ["icon-maskable.svg", "icon-maskable-512.png", 512],
+      ["icon-maskable.svg", "apple-touch-icon.png", 180],
+    ];
+    for (const [src, out, size] of jobs) {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        canvas.getContext("2d").drawImage(img, 0, 0, size, size);
+        const a = document.createElement("a");
+        a.href = canvas.toDataURL("image/png");
+        a.download = out;
+        a.textContent = `Télécharger ${out} (${size} px)`;
+        document.getElementById("out").append(a);
+      };
+      img.src = "../../pwa/icons/" + src;
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Forever Companion</title>
+  <meta name="description" content="Compagnon hors ligne pour vos personnages de WoW Forever.">
+  <meta name="theme-color" content="#14110c">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon.svg" alt="" width="32" height="32">
+      <span>Forever Companion</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="install-btn" class="btn btn-ghost" type="button" hidden>Installer</button>
+      <label class="btn btn-primary" for="file-input">Charger un fichier</label>
+      <input id="file-input" type="file" accept=".lua,.txt,text/plain" hidden>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- Zone de dépôt : visible tant qu'aucune donnée n'est chargée -->
+    <section id="dropzone" class="dropzone" tabindex="0" aria-label="Déposer le fichier SavedVariables">
+      <p class="dropzone-title">Déposez ici <code>ForeverCompanion.lua</code></p>
+      <p class="muted">ou utilisez le bouton « Charger un fichier ».</p>
+      <p class="muted small">Emplacement : <code>World of Warcraft\&lt;dossier de Forever&gt;\WTF\Account\&lt;COMPTE&gt;\SavedVariables\</code></p>
+      <p class="muted small">Le jeu n'écrit ce fichier qu'à la déconnexion ou après un <code>/reload</code>.</p>
+      <button id="demo-btn" class="btn btn-ghost" type="button">Voir un exemple</button>
+    </section>
+
+    <p id="message" class="message" role="status" hidden></p>
+
+    <div id="content" hidden>
+      <div class="toolbar">
+        <label class="char-picker" id="char-picker" hidden>
+          <span class="muted small">Personnage</span>
+          <select id="char-select"></select>
+        </label>
+        <p id="meta" class="muted small"></p>
+      </div>
+
+      <nav class="tabs" aria-label="Sections">
+        <a href="#sheet">Fiche</a>
+        <a href="#equipment">Équipement</a>
+        <a href="#inventory">Inventaire</a>
+        <a href="#professions">Métiers</a>
+        <a href="#quests">Quêtes</a>
+      </nav>
+
+      <div class="grid">
+        <section id="sheet" class="card"><h2>Fiche personnage</h2><div class="card-body"></div></section>
+        <section id="equipment" class="card"><h2>Équipement</h2><div class="card-body"></div></section>
+        <section id="inventory" class="card">
+          <h2>Inventaire</h2>
+          <input id="inv-search" class="search" type="search" placeholder="Filtrer (nom ou ID)…" aria-label="Filtrer l'inventaire">
+          <div class="card-body"></div>
+        </section>
+        <section id="professions" class="card"><h2>Métiers</h2><div class="card-body"></div></section>
+        <section id="quests" class="card card-wide"><h2>Journal de quêtes</h2><div class="card-body"></div></section>
+      </div>
+
+      <p class="footer muted small">
+        Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.
+        <button id="clear-btn" class="link" type="button">Effacer les données mémorisées</button>
+      </p>
+    </div>
+  </main>
+
+  <!-- Ordre important : le parseur doit être chargé avant app.js -->
+  <script src="lua-parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: Forever Companion
+## Notes: Exporte les infos du personnage (fiche, équipement, sacs, métiers, quêtes) dans les SavedVariables pour la PWA compagnon.
+## Author: Alban
+## Version: 0.1.0
+## SavedVariables: ForeverCompanionDB
+
+# ---------------------------------------------------------------------------
+# Notes :
+# - "Interface: 16001" correspond à WoW Forever 1.60.1. Si le client affiche
+#   "Obsolète" après un patch, cochez "Charger les addons obsolètes" ou
+#   mettez ce numéro à jour (commande en jeu : /dump select(4, GetBuildInfo())).
+# - ForeverCompanionDB est sauvegardée par compte (et non par personnage),
+#   ce qui permet de regrouper tous vos personnages dans un seul fichier.
+# - Le fichier SavedVariables n'est écrit sur le disque qu'à la déconnexion
+#   ou lors d'un /reload tapé manuellement.
+# - Optionnel : la ligne suivante limiterait le chargement à Forever
+#   (type de jeu "forever" ajouté au build 70291). Laissée en commentaire
+#   par prudence.
+#   ## AllowLoadGameType: forever
+# ---------------------------------------------------------------------------
+
+Collectors.lua
+Core.lua

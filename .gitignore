@@ -1,0 +1,14 @@
+# Fichiers système
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Éditeurs
+.vscode/
+.idea/
+*.swp
+
+# Vos vrais fichiers SavedVariables (données personnelles) : ne pas publier
+SavedVariables/
+*.lua.bak
+/ForeverCompanion.lua

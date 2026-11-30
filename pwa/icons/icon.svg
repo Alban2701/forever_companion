@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Icône originale Forever Companion : flamme verte dans un sceau doré. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#2a2418"/>
+      <stop offset="1" stop-color="#0d0b08"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3d58a"/>
+      <stop offset="1" stop-color="#a7782d"/>
+    </linearGradient>
+    <linearGradient id="fel" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#3f8f1c"/>
+      <stop offset="0.6" stop-color="#9ad94a"/>
+      <stop offset="1" stop-color="#e6ffb0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="178" fill="none" stroke="url(#gold)" stroke-width="18"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#a7782d" stroke-width="4" stroke-dasharray="6 14"/>
+  <g fill="url(#gold)">
+    <path d="M256 54 l14 28 h-28z"/>
+    <path d="M256 458 l14 -28 h-28z"/>
+    <path d="M54 256 l28 -14 v28z"/>
+    <path d="M458 256 l-28 -14 v28z"/>
+  </g>
+  <path fill="url(#fel)" d="M256 130
+    C 300 190, 340 220, 330 290
+    C 322 345, 290 372, 256 372
+    C 222 372, 190 345, 182 290
+    C 176 250, 200 230, 214 200
+    C 222 236, 236 248, 246 252
+    C 236 210, 240 170, 256 130 Z"/>
+  <path fill="#0d0b08" opacity="0.55" d="M256 250
+    C 276 280, 290 300, 284 326
+    C 280 344, 268 352, 256 352
+    C 244 352, 232 344, 228 326
+    C 224 306, 240 290, 256 250 Z"/>
+</svg>
