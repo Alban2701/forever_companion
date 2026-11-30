@@ -12,3 +12,4 @@ desktop.ini
 SavedVariables/
 *.lua.bak
 /ForeverCompanion.lua
+.secrets
