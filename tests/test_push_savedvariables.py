@@ -60,7 +60,8 @@ class PushTest(unittest.TestCase):
         push.STATE_PATH = tmp / "state.json"
         push.STABLE_SECONDS = 0.01
         self.file = tmp / "ForeverCompanion.lua"
-        self.file.write_text(LUA, encoding="utf-8")
+        # write_bytes : sous Windows, write_text changerait les "\n" en "\r\n".
+        self.file.write_bytes(LUA.encode("utf-8"))
         self.cfg = {"url": f"http://127.0.0.1:{self.server.server_port}", "file": str(self.file), "token": "jeton"}
 
     def tearDown(self):

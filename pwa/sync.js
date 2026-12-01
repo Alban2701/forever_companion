@@ -263,7 +263,7 @@
   function explainError(err, { hasToken = false } = {}) {
     if (err?.status === 401) {
       return hasToken
-        ? "Code d'accès du PC refusé par le relais. Vérifiez-le dans Réglages, Réglages avancés (il doit être identique à SYNC_TOKEN sur Cloudflare)."
+        ? "Ancien code d'accès du PC refusé par le relais. Videz-le dans Réglages, Réglages avancés : il est inutile avec le code de jumelage."
         : "Ce relais est privé : il demande le code d'accès (Réglages, Réglages avancés).";
     }
     if (err?.status === 429) return err.message; // trop de demandes : le relais dit quand réessayer
@@ -298,7 +298,7 @@
     } catch (err) {
       if (err.name === "AbortError") throw new Error("Le relais ne répond pas (délai dépassé). Réessayez plus tard.");
       if (err instanceof TypeError) {
-        throw new Error("Relais injoignable : vérifiez l'adresse et la connexion. Si elles sont bonnes, l'adresse de cette appli doit figurer dans ALLOWED_ORIGINS sur Cloudflare.");
+        throw new Error("Relais injoignable : vérifiez votre connexion Internet, puis réessayez. Si cela continue, prévenez la personne qui gère le relais (adresse de l'appli à ajouter dans ALLOWED_ORIGINS).");
       }
       throw err;
     } finally {

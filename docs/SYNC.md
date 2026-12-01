@@ -213,7 +213,8 @@ tourne à chaque push sur `main` qui touche `pwa/`, `addon/`,
    `ForeverCompanion-macOS.zip` ;
 2. ils sont rangés dans `pwa/telecharger/`, puis tout `pwa/` est publié sur
    GitHub Pages (les installateurs sont ainsi téléchargeables même si le
-   dépôt redevient privé).
+   dépôt redevient privé). Si un installateur échoue, l'appli est publiée
+   quand même, sans lui : vérifiez l'onglet Actions après chaque push.
 
 À faire une fois : **Settings**, **Pages**, *Source* : **GitHub Actions**.
 L'appli est alors sur <https://alban2701.github.io/forever_companion/>.

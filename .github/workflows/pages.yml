@@ -33,7 +33,7 @@ jobs:
             file: ForeverCompanion-Windows.exe
           - os: ubuntu-22.04 # ancienne glibc : le programme marche aussi sur les distributions plus anciennes
             file: ForeverCompanion-Linux.tar.gz
-          - os: macos-14
+          - os: macos-latest
             file: ForeverCompanion-macOS.zip
     runs-on: ${{ matrix.os }}
     steps:
@@ -67,15 +67,21 @@ jobs:
           path: out/${{ matrix.file }}
           if-no-files-found: error
 
+  # L'appli est publiée même si un installateur n'a pas pu être construit :
+  # sinon une panne sur un seul système bloquerait toute mise à jour du site.
+  # Le lien de l'installateur manquant reste alors cassé jusqu'à la correction.
   deploy:
     needs: installer
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - run: mkdir -p pwa/telecharger
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           pattern: installer-*
           merge-multiple: true
