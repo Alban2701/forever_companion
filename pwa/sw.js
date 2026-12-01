@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v16";
+const CACHE_VERSION = "fc-v17";
 // Cache à part pour les images Blizzard (icônes d'objets, rendu du personnage).
 const IMAGE_CACHE = "fc-images-v1";
 const IMAGE_HOSTS = ["render.worldofwarcraft.com", "render-eu.worldofwarcraft.com", "render-us.worldofwarcraft.com"];
@@ -76,6 +76,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  // Installateurs (plusieurs dizaines de Mo) : jamais en cache, toujours la dernière version.
+  if (new URL(request.url).pathname.includes("/telecharger/")) return;
 
   event.respondWith(
     caches.match(request, { ignoreSearch: true }).then((cached) => {

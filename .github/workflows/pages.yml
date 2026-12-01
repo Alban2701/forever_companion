@@ -1,11 +1,14 @@
-# Publie le dossier pwa/ sur GitHub Pages (HTTPS) à chaque push sur main.
+# Publie l'appli (pwa/) sur GitHub Pages (HTTPS) à chaque push sur main,
+# avec les installateurs de l'addon, construits ici pour Windows, Linux et
+# macOS (dossier telecharger/ du site). Ils sont ainsi téléchargeables même
+# si le dépôt est privé (les "Releases" d'un dépôt privé ne le sont pas).
 # À activer une fois : Settings > Pages > Source : "GitHub Actions".
-name: Publier la PWA
+name: Publier la PWA et les installateurs
 
 on:
   push:
     branches: [main]
-    paths: ["pwa/**", ".github/workflows/pages.yml"]
+    paths: ["pwa/**", "addon/**", "tools/sync/**", "tools/installer/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -18,13 +21,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Un programme autonome par système (Python et l'addon sont dedans).
+  # PyInstaller ne sait construire que pour le système sur lequel il tourne :
+  # d'où une machine par système.
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: ForeverCompanion-Windows.exe
+          - os: ubuntu-22.04 # ancienne glibc : le programme marche aussi sur les distributions plus anciennes
+            file: ForeverCompanion-Linux.tar.gz
+          - os: macos-14
+            file: ForeverCompanion-macOS.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Outils de construction
+        run: python -m pip install pyinstaller==6.11.1 qrcode==8.0
+      - name: Tests de l'installateur
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Construction
+        shell: bash
+        run: |
+          # macOS : un "paquet" .app (dossier) ; ailleurs : un seul fichier.
+          if [ "$RUNNER_OS" = "macOS" ]; then MODE=--onedir; else MODE=--onefile; fi
+          pyinstaller $MODE --windowed --noconfirm --name ForeverCompanion \
+            --add-data "addon/ForeverCompanion:ForeverCompanion" \
+            --paths tools/sync --hidden-import push_savedvariables \
+            tools/installer/installer.py
+          mkdir -p out
+          case "$RUNNER_OS" in
+            Windows) cp dist/ForeverCompanion.exe "out/${{ matrix.file }}" ;;
+            Linux)   tar -czf "out/${{ matrix.file }}" -C dist ForeverCompanion ;;
+            macOS)   ditto -c -k --keepParent dist/ForeverCompanion.app "out/${{ matrix.file }}" ;;
+          esac
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: out/${{ matrix.file }}
+          if-no-files-found: error
+
   deploy:
+    needs: installer
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: pwa/telecharger
+      - run: ls -la pwa/telecharger
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

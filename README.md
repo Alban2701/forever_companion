@@ -57,9 +57,11 @@ forever-companion/
 │   ├── sync.test.html             tests de la fusion addon + Battle.net (navigateur)
 │   ├── harness.js                 mini outil de test pour les pages ci-dessus
 │   └── test_push_savedvariables.py tests du script PC (python3 -m unittest)
+│   └── test_installer.py       tests de l'installateur (sans fenêtre)
 └── tools/
     ├── sync/push_savedvariables.py   envoie ForeverCompanion.lua au relais (PC)
     ├── sync/forever-companion-sync.service  service systemd pour le lancer au démarrage
+    ├── installer/installer.py   installateur en un double-clic (Windows, Linux, macOS), construit par GitHub Actions
     ├── mock/run-addon-mock.lua    exécute l'addon hors jeu avec une fausse API
     └── icons/make-png.html        régénère les PNG à partir des SVG, dans le navigateur
 ```

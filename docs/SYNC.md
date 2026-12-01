@@ -199,6 +199,34 @@ curl -s -H "Authorization: Bearer $FC_SYNC_TOKEN" "https://forever-relay.VOTRE-S
 
 ## 5. Lancer l'envoi automatique sur le PC
 
+**Le plus simple : l'installateur.** Dans l'appli, Réglages, Addon WoW,
+téléchargez l'installateur de votre système (Windows, Linux ou macOS) et
+ouvrez-le sur le PC où WoW est installé. Il trouve le jeu, y copie
+l'addon, lance l'envoi automatique (il redémarre tout seul avec
+l'ordinateur) et affiche votre code de jumelage avec un QR code à
+scanner par le téléphone. Rien à taper, Python inutile.
+
+Les installateurs sont construits par GitHub Actions
+(`.github/workflows/pages.yml`, outil PyInstaller) et publiés avec
+l'appli, dans `telecharger/`. Code source : `tools/installer/installer.py`.
+
+Limites à connaître :
+
+- **Windows** : le programme n'est pas signé (un certificat coûte
+  plusieurs centaines d'euros par an). SmartScreen affiche « Windows a
+  protégé votre ordinateur » : cliquez sur « Informations
+  complémentaires » puis « Exécuter quand même ». Un antivirus peut aussi
+  s'en méfier les premiers jours (cas courant des programmes PyInstaller).
+- **macOS** : même chose avec Gatekeeper. Rangez l'appli dans
+  Applications, puis clic droit, Ouvrir, Ouvrir.
+- **Linux** : décompressez l'archive. Selon le gestionnaire de fichiers,
+  il faut parfois un clic droit, « Exécuter comme un programme ».
+- Le journal de l'envoi automatique est dans `synchro.log`
+  (`%LOCALAPPDATA%\ForeverCompanion` sous Windows,
+  `~/.local/share/forever-companion` sous Linux).
+
+**Sans l'installateur** (développeurs), avec Python 3 :
+
 Un addon WoW ne peut pas aller sur Internet : il range ses données dans
 `ForeverCompanion.lua`, que le jeu n'écrit qu'à la déconnexion ou après un
 `/reload`. Le petit programme

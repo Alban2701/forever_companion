@@ -652,3 +652,6 @@ img.chip-avatar:not(.loaded) { visibility: hidden; }
 /* Étapes de liaison de l'addon, dans les réglages */
 .steps { margin: 6px 0 10px; padding-left: 1.3em; display: grid; gap: 4px; }
 label.link { display: inline; }
+/* Liens de téléchargement de l'installateur */
+a.btn { text-decoration: none; text-align: center; }
+.settings-section a:not(.btn) { color: var(--gold); }

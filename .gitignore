@@ -16,3 +16,8 @@ SavedVariables/
 
 # Python
 __pycache__/
+
+# Construction de l'installateur (PyInstaller)
+build/
+dist/
+*.spec

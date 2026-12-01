@@ -226,11 +226,19 @@
       -->
       <details id="addon-settings" class="settings-section advanced">
         <summary><h3>Addon WoW <em class="muted small">(facultatif : sacs, or, objectifs de quête)</em></h3></summary>
+        <p class="small">Sur le PC où WoW est installé, un seul programme fait tout : il installe l'addon et envoie ses données à votre téléphone, tout seul, à chaque démarrage.</p>
+        <p class="row-actions">
+          <a id="dl-main" class="btn btn-primary" href="telecharger/ForeverCompanion-Windows.exe" download>Télécharger l'installateur pour Windows</a>
+        </p>
+        <p class="muted small">Autres systèmes :
+          <a href="telecharger/ForeverCompanion-Windows.exe" download>Windows</a> ·
+          <a href="telecharger/ForeverCompanion-Linux.tar.gz" download>Linux</a> ·
+          <a href="telecharger/ForeverCompanion-macOS.zip" download>macOS</a>
+        </p>
         <ol class="small steps">
-          <li>Installez l'addon ForeverCompanion dans WoW.</li>
-          <li>Sur le PC, lancez une fois <code>python3 tools/sync/push_savedvariables.py --install</code> : il démarrera ensuite tout seul.</li>
-          <li>En jeu, tapez <code>/fc</code> : l'addon affiche votre code de jumelage. Tapez <code>/reload</code> une fois.</li>
-          <li>Entrez ce code ici.</li>
+          <li>Ouvrez le fichier téléchargé et cliquez sur « Installer ».</li>
+          <li>Lancez WoW et tapez <code>/reload</code> une fois.</li>
+          <li>L'installateur affiche un QR code : scannez-le avec ce téléphone. Ou entrez ici le code de jumelage (<code>/fc</code> en jeu l'affiche aussi).</li>
         </ol>
         <label class="field">
           <span>Code de jumelage</span>

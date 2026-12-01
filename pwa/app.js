@@ -1744,6 +1744,23 @@ function renderDraftChars() {
   });
 }
 
+/*
+  Lien de téléchargement de l'installateur adapté à l'ordinateur utilisé.
+  Sur un téléphone, on propose Windows (le plus courant) : le fichier est
+  à ouvrir sur le PC où WoW est installé.
+*/
+function setupDownloadLink() {
+  const ua = `${navigator.userAgentData?.platform ?? ""} ${navigator.platform ?? ""} ${navigator.userAgent}`;
+  const mobile = /Android|iPhone|iPad|iPod/i.test(ua);
+  const [label, file] = mobile || /Win/i.test(ua) ? ["Windows", "ForeverCompanion-Windows.exe"]
+    : /Mac/i.test(ua) ? ["macOS", "ForeverCompanion-macOS.zip"]
+    : /Linux|X11/i.test(ua) ? ["Linux", "ForeverCompanion-Linux.tar.gz"]
+    : ["Windows", "ForeverCompanion-Windows.exe"];
+  const a = $("dl-main");
+  a.href = `telecharger/${file}`;
+  a.textContent = `Télécharger l'installateur pour ${label}${mobile ? " (à ouvrir sur le PC)" : ""}`;
+}
+
 function openSettings() {
   const s = Sync.loadSettings();
   const form = $("settings-form");
@@ -1755,6 +1772,7 @@ function openSettings() {
   form.token.value = s.token;
   form.token.type = "password";
   form.pairCode.value = s.pairCode;
+  setupDownloadLink();
   $("settings-pair-test").replaceChildren();
   // Replié tant que l'addon n'est pas relié : il reste discret pour qui n'a que Battle.net.
   $("addon-settings").open = Boolean(s.pairCode);
