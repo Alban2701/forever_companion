@@ -46,6 +46,14 @@
       media: { avatar: "x" },
     });
 
+    test("nom complet même si Battle.net ne renvoie que le prénom", () => {
+      assertEqual(S.fullCharacterName("maelok sorciédok", "Maelok"), "Maelok Sorciédok");
+      assertEqual(S.fullCharacterName("maelok-sorciédok", "Maelok"), "Maelok Sorciédok");
+      // Même perso : on garde l'écriture de Battle.net.
+      assertEqual(S.fullCharacterName("brêle étendard", "Brêle Étendard"), "Brêle Étendard");
+      assertEqual(S.fullCharacterName("grokzug", null), "Grokzug");
+    });
+
     test("slug identique à celui du relais", () => {
       assertEqual(S.characterSlug("  Brêle   Étendard "), "brêle-étendard");
       // "e" + accent combinant doit donner le même résultat que "ê"

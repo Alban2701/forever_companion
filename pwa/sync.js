@@ -133,6 +133,30 @@
     return String(name ?? "").normalize("NFC").trim().toLocaleLowerCase("fr").replace(/\s+/g, "-");
   }
 
+  /*
+    Nom complet du personnage. Sur Forever, un nom peut contenir une
+    espace (« Maelok Sorciédok »), mais Battle.net ne renvoie parfois que
+    le premier mot dans identity.name (« Maelok »). Enregistrer ce nom
+    court ferait chercher ensuite « maelok », qui n'existe pas.
+    - asked   : nom demandé (celui qui a permis de trouver le perso) ;
+    - apiName : nom renvoyé par Battle.net.
+    Si les deux désignent le même perso (même slug), on garde celui de
+    Battle.net (vraies majuscules). Sinon, on complète le nom de
+    Battle.net avec les mots manquants du nom demandé.
+  */
+  function fullCharacterName(asked, apiName) {
+    const words = String(asked ?? "").normalize("NFC").trim().split(/[\s-]+/).filter(Boolean);
+    const capital = (w) => w.charAt(0).toLocaleUpperCase("fr") + w.slice(1);
+    const api = String(apiName ?? "").normalize("NFC").trim();
+    if (!api) return words.map(capital).join(" ");
+    if (characterSlug(api) === characterSlug(words.join(" "))) return api;
+    const apiWords = api.split(/\s+/);
+    if (characterSlug(words.slice(0, apiWords.length).join(" ")) === characterSlug(api)) {
+      return [api, ...words.slice(apiWords.length).map(capital)].join(" ");
+    }
+    return words.map(capital).join(" ");
+  }
+
   /* ------------------------------------------------------------------
      Noms avec accents
      Pour Battle.net, "Brêle" (ê circonflexe) et "Brële" (ë tréma) sont deux
@@ -262,7 +286,10 @@
   async function fetchCharacter(settings, name, { fresh = false } = {}) {
     if (!characterSlug(name)) throw new Error("Nom de personnage vide.");
     const path = `/api/character/${encodeURIComponent(characterSlug(name))}${fresh ? "?fresh=1" : ""}`;
-    return (await relayFetch(settings, path)).json();
+    const data = await (await relayFetch(settings, path)).json();
+    // Nom complet, même si Battle.net (ou un ancien relais) n'a donné que le prénom.
+    if (data?.identity) data.identity.name = fullCharacterName(name, data.identity.name);
+    return data;
   }
 
   /*
@@ -414,7 +441,7 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, foldName, suggestNames,
+    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames,
     buildSetupLink, parseSetupLink, explainError,
     checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,

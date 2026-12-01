@@ -117,6 +117,30 @@ function characterSlug(name) {
 }
 
 /*
+  Nom complet du personnage. Sur Forever, un nom peut contenir une
+  espace (« Maelok Sorciédok »), mais Battle.net ne renvoie parfois que
+  le premier mot dans identity.name (« Maelok »). Enregistrer ce nom
+  court ferait chercher ensuite « maelok », qui n'existe pas.
+  - asked   : nom demandé (celui qui a permis de trouver le perso) ;
+  - apiName : nom renvoyé par Battle.net.
+  Si les deux désignent le même perso (même slug), on garde celui de
+  Battle.net (vraies majuscules). Sinon, on complète le nom de
+  Battle.net avec les mots manquants du nom demandé.
+*/
+function fullCharacterName(asked, apiName) {
+  const words = String(asked ?? "").normalize("NFC").trim().split(/[\s-]+/).filter(Boolean);
+  const capital = (w) => w.charAt(0).toLocaleUpperCase("fr") + w.slice(1);
+  const api = String(apiName ?? "").normalize("NFC").trim();
+  if (!api) return words.map(capital).join(" ");
+  if (characterSlug(api) === characterSlug(words.join(" "))) return api;
+  const apiWords = api.split(/\s+/);
+  if (characterSlug(words.slice(0, apiWords.length).join(" ")) === characterSlug(api)) {
+    return [api, ...words.slice(apiWords.length).map(capital)].join(" ");
+  }
+  return words.map(capital).join(" ");
+}
+
+/*
   Compare deux chaînes en temps constant : on parcourt toujours toute la
   chaîne, pour qu'un attaquant ne puisse pas deviner le jeton caractère
   par caractère en mesurant le temps de réponse.
@@ -623,6 +647,8 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
 
   const { raw, errors, token } = await fetchCharacterRaw(env, slug);
   const character = simplifyCharacter(raw, errors);
+  // Nom complet (Battle.net peut ne renvoyer que le premier mot, voir fullCharacterName).
+  if (character.identity) character.identity.name = fullCharacterName(slug, character.identity.name);
   await addItemIcons(env, token, character.equipment, raw.equipment);
   const body = JSON.stringify(character);
   // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
@@ -655,7 +681,13 @@ async function rememberKnown(env, name) {
   if (!env.ADDON_KV || !name) return;
   const known = await readKnown(env);
   if (known.some((n) => characterSlug(n) === characterSlug(name))) return;
-  await env.ADDON_KV.put(KNOWN_KEY, JSON.stringify([name, ...known].slice(0, MAX_KNOWN)));
+  /*
+    Les anciennes versions mémorisaient parfois le prénom seul
+    (« Maelok » pour « Maelok Sorciédok ») : on retire ces noms tronqués,
+    qui ne mènent à aucun perso.
+  */
+  const kept = known.filter((n) => !characterSlug(name).startsWith(characterSlug(n) + "-"));
+  await env.ADDON_KV.put(KNOWN_KEY, JSON.stringify([name, ...kept].slice(0, MAX_KNOWN)));
 }
 
 async function readKnown(env) {

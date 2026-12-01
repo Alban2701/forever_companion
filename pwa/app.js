@@ -284,7 +284,7 @@ function roster() {
     const slug = Sync.characterSlug(name);
     const api = state.apiByChar[slug] ?? null;
     const addonKey = Sync.findAddonKey(state.db, api, name);
-    entries.push({ key: addonKey ?? API_KEY_PREFIX + slug, name: api?.identity?.name ?? name, slug, addonKey, api });
+    entries.push({ key: addonKey ?? API_KEY_PREFIX + slug, name: Sync.fullCharacterName(name, api?.identity?.name), slug, addonKey, api });
   }
   for (const k of Object.keys(chars).sort((a, b) => a.localeCompare(b, "fr"))) {
     if (entries.some((e) => e.addonKey === k)) continue;
@@ -565,6 +565,15 @@ function modelNode(c) {
   const img = remoteImg(url, { class: `pd-render ${pick[1]}`, alt: `Rendu de ${c.identity?.name ?? "personnage"}` },
     placeholder("Image du personnage non chargée (hors ligne ou serveur Blizzard injoignable)."));
   const box = el("div", { class: "pd-model" }, img, ilvl);
+  /*
+    Le placement du rendu (placeRender) compte en cqw / cqh, des unités
+    relatives au "container" le plus proche. Si ce cadre n'était pas
+    déclaré container (style.css pas encore à jour, en cache...), le
+    navigateur se rabattait sur la fenêtre entière : le perso se
+    centrait sur l'écran et non sur le cadre. On le déclare donc ici,
+    directement sur l'élément, sans dépendre de la feuille de style.
+  */
+  box.style.containerType = "size";
   if (pick[1] === "raw") frameRender(img, url);
   return box;
 }
@@ -1135,7 +1144,7 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
     status.replaceChildren(el("p", { class: "muted", text: `Recherche de « ${name} » sur Battle.net…` }));
     try {
       const data = await Sync.fetchCharacter(settings, name);
-      finish(data.identity?.name ?? name, data);
+      finish(Sync.fullCharacterName(name, data.identity?.name), data);
     } catch (err) {
       const suggestions = Sync.suggestNames(name, (await knownNames(settings)).filter((n) => !isFollowed(n)));
       const notFound = err.status === 404;

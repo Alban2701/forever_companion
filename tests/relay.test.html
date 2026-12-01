@@ -88,7 +88,7 @@
     let calls = [];
     // Icônes renvoyées par le faux item-media (2002 n'a pas de lien "media" : URL construite par le relais).
     const ICONS = { 1001: "https://render.example/icons/56/inv_helmet_01.jpg", 2002: "https://render.example/icons/56/inv_hammer_01.jpg", 6378: "https://render.example/icons/56/inv_cap.jpg" };
-    function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false } = {}) {
+    function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false, slug = "brêle-étendard", profileName = null } = {}) {
       calls = [];
       window.fetch = async (input, init = {}) => {
         const url = new URL(String(input));
@@ -103,10 +103,12 @@
           const icon = ICONS[media[1]];
           return icon ? Response.json({ assets: [{ key: "icon", value: icon, file_data_id: 1 }] }) : new Response("{}", { status: 404 });
         }
-        const prefix = "/profile/wow/character/" + encodeURIComponent("brêle-étendard");
+        const prefix = "/profile/wow/character/" + encodeURIComponent(slug);
         if (unknownCharacter || !url.pathname.startsWith(prefix)) return new Response("{}", { status: 404 });
         const suffix = url.pathname.slice(prefix.length);
         if (missing.includes(suffix) || !(suffix in FIXTURES)) return new Response("{}", { status: 404 });
+        // profileName : nom renvoyé par Battle.net (ex. prénom seul pour un nom en deux mots).
+        if (suffix === "" && profileName) return Response.json({ ...FIXTURES[suffix], name: profileName });
         return Response.json(FIXTURES[suffix]);
       };
     }
@@ -406,6 +408,17 @@
       const before = env.ADDON_KV.store.get("known:characters").value;
       await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
       assertEqual(env.ADDON_KV.store.get("known:characters").value, before);
+    });
+
+    test("nom en deux mots : Battle.net ne renvoie que le prénom, le relais garde le nom complet", async () => {
+      mockBattleNet({ slug: "maelok-sorciédok", profileName: "Maelok" });
+      const env = makeEnv();
+      // Ancienne version : le prénom seul avait été mémorisé.
+      await env.ADDON_KV.put("known:characters", JSON.stringify(["Maelok", "Zoé"]));
+      const r = await call("/api/character/maelok-sorci%C3%A9dok", env);
+      assertEqual(r.status, 200);
+      assertEqual((await r.json()).identity.name, "Maelok Sorciédok");
+      assertEqual(JSON.parse(env.ADDON_KV.store.get("known:characters").value), ["Maelok Sorciédok", "Zoé"]);
     });
 
     test("noms connus : refusé sans jeton si le relais est privé", async () => {
