@@ -204,6 +204,35 @@
     return scored.sort((a, b) => a[0] - b[0]).map(([, name]) => name).slice(0, 4);
   }
 
+  /*
+    Autocomplétion : les noms connus qui correspondent au début de la
+    saisie, sans tenir compte des accents ni des majuscules ("brele" trouve
+    "Brêle Étendard"). Classement :
+      0 = le nom commence par la saisie ;
+      1 = un des mots du nom commence par la saisie ("eten" -> "Brêle Étendard") ;
+      2 = la saisie est contenue ailleurs dans le nom ;
+      3 = faute de frappe légère sur le début du nom.
+    À score égal, ordre alphabétique. On renvoie les "limit" premiers.
+  */
+  function matchNames(input, known, limit = 5) {
+    const wanted = foldName(input);
+    if (!wanted) return [];
+    const scored = [];
+    for (const name of cleanNames(known)) {
+      const f = foldName(name);
+      let score = -1;
+      if (f.startsWith(wanted)) score = 0;
+      else if (f.split(/[\s-]+/).some((w) => w.startsWith(wanted))) score = 1;
+      else if (f.includes(wanted)) score = 2;
+      else if (wanted.length >= 4 && editDistance(f.slice(0, wanted.length), wanted) <= 1) score = 3;
+      if (score >= 0) scored.push([score, name]);
+    }
+    return scored
+      .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1], "fr"))
+      .map(([, name]) => name)
+      .slice(0, limit);
+  }
+
   /* ------------------------------------------------------------------
      Appels au relais
      ------------------------------------------------------------------ */
@@ -441,7 +470,7 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames,
+    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames, matchNames,
     buildSetupLink, parseSetupLink, explainError,
     checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,

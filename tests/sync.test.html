@@ -46,6 +46,18 @@
       media: { avatar: "x" },
     });
 
+    test("autocomplétion : 5 premiers noms qui correspondent, sans accents", () => {
+      const known = ["Brêle Étendard", "Brelan", "Grokzug", "Zoé", "Abrel", "Bréa", "Brennus", "Brestar", "Brumelle"];
+      assertEqual(S.matchNames("", known), []);
+      assertEqual(S.matchNames("bre", known), ["Bréa", "Brelan", "Brêle Étendard", "Brennus", "Brestar"]);
+      // Début d'un autre mot, puis contenu ailleurs dans le nom
+      assertEqual(S.matchNames("eten", known), ["Brêle Étendard"]);
+      assertEqual(S.matchNames("rel", known), ["Abrel", "Brelan", "Brêle Étendard"]);
+      // Faute de frappe légère sur le début
+      assertEqual(S.matchNames("grik", known), ["Grokzug"]);
+      assertEqual(S.matchNames("zo", known, 1), ["Zoé"]);
+    });
+
     test("nom complet même si Battle.net ne renvoie que le prénom", () => {
       assertEqual(S.fullCharacterName("maelok sorciédok", "Maelok"), "Maelok Sorciédok");
       assertEqual(S.fullCharacterName("maelok-sorciédok", "Maelok"), "Maelok Sorciédok");

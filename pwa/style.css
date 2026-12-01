@@ -384,10 +384,11 @@ span.talent-icon.empty { display: inline-block; }
   .card-wide { grid-column: 1 / -1; }
   .tabs-bar { top: calc(57px + env(safe-area-inset-top)); }
 }
-@media (min-width: 1024px) {
-  .grid { grid-template-columns: repeat(3, 1fr); }
-  #inventory { grid-row: span 2; }
-}
+/*
+  Ordinateur : deux colonnes, les cartes vont par deux (Inventaire et
+  Métiers, Réputations et Hauts faits) et remplissent toute la ligne.
+  Avant, une 3e colonne restait vide à côté d'elles.
+*/
 
 /* ======================================================================
    Téléphone
@@ -547,8 +548,10 @@ img.chip-avatar:not(.loaded) { visibility: hidden; }
   background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: 6px;
 }
 .accent:hover { border-color: var(--gold-dark); }
-.picker-known { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
-.picker-known:empty { display: none; }
+/* Autocomplétion : propositions en liste sous le champ */
+.picker-matches { display: grid; gap: 4px; margin-top: 6px; }
+.picker-matches:empty { display: none; }
+.picker-matches .match { text-align: left; min-height: 40px; border-radius: 8px; }
 .name-chip {
   min-height: 34px; padding: 0 12px; border-radius: 999px; cursor: pointer;
   font: inherit; font-size: 0.9rem; color: var(--gold);
@@ -596,3 +599,17 @@ img.chip-avatar:not(.loaded) { visibility: hidden; }
 .quick-more { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--border); }
 .quick-more ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .quick-more .link { min-height: 32px; text-align: left; }
+
+/* ----------------------------------------------------------------------
+   Téléphone : une carte à la fois (voir setupSwipeTabs dans app.js).
+   La classe "paged" n'est posée que sur téléphone ; seule la carte
+   active (.is-active) est affichée.
+   touch-action: pan-y = le navigateur garde le défilement vertical et le
+   zoom, l'appli gère le glissement horizontal.
+   ---------------------------------------------------------------------- */
+#content.paged[data-view="full"] .grid > .card:not(.is-active) { display: none; }
+#content.paged .grid { touch-action: pan-y pinch-zoom; overflow-x: clip; }
+#content.paged .grid > .card { min-height: 50vh; }
+#content.paged .tabs a.is-active { background: var(--gold-dark); border-color: var(--gold); color: #fff; }
+#content.paged[data-view="full"]:not(.swiped) .swipe-hint { display: block; }
+.swipe-hint { display: none; text-align: center; margin: -4px 0 6px; }

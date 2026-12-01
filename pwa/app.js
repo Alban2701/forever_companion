@@ -1193,6 +1193,156 @@ function insertAtCursor(input, text) {
 }
 
 /*
+  Onglets en pages, sur téléphone seulement.
+  Sur ordinateur, toutes les cartes sont affichées et les onglets sont de
+  simples liens vers chaque carte. Sur téléphone, on n'affiche qu'une
+  carte à la fois : toucher un onglet l'ouvre, et glisser le doigt vers
+  la gauche ou la droite passe à l'onglet suivant ou précédent.
+
+  "Téléphone" = écran étroit ET doigt (pointer: coarse). matchMedia teste
+  une media query CSS depuis JS ; son événement "change" prévient quand
+  le résultat change (rotation, fenêtre redimensionnée).
+
+  On écoute les événements "touch" (doigt) et non "pointer" : la souris
+  n'en produit jamais, le glissement ne peut donc pas se déclencher sur
+  ordinateur.
+*/
+const PHONE = window.matchMedia("(max-width: 719px) and (pointer: coarse)");
+let currentTab = "sheet";
+const tabLinks = () => [...document.querySelectorAll(".tabs a")];
+const tabIds = () => tabLinks().map((a) => a.hash.slice(1));
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/*
+  Affiche l'onglet "id". direction : +1 si l'on va vers la droite (onglet
+  suivant), -1 vers la gauche, 0 sans animation.
+*/
+function showTab(id, direction = 0) {
+  currentTab = id;
+  for (const a of tabLinks()) {
+    const on = a.hash === `#${id}`;
+    a.classList.toggle("is-active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  for (const tid of tabIds()) $(tid)?.classList.toggle("is-active", tid === id);
+  if (!PHONE.matches) return;
+
+  // L'onglet actif reste visible dans la bande des onglets (qui défile).
+  const active = tabLinks().find((a) => a.hash === `#${id}`);
+  const nav = active?.parentElement;
+  if (nav) nav.scrollTo({ left: active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2, behavior: reducedMotion() ? "auto" : "smooth" });
+
+  // Si l'on était descendu dans la carte précédente, on remonte au début de la nouvelle.
+  const bar = document.querySelector(".tabs-bar").getBoundingClientRect().bottom;
+  const top = $(id).getBoundingClientRect().top;
+  if (top < bar) window.scrollBy(0, top - bar - 4);
+
+  // Petite entrée glissée depuis le côté d'où l'on vient (Web Animations API).
+  if (direction && !reducedMotion()) {
+    $(id).animate([
+      { transform: `translateX(${direction * 40}%)`, opacity: 0 },
+      { transform: "none", opacity: 1 },
+    ], { duration: 200, easing: "ease-out" });
+  }
+}
+
+function setupSwipeTabs() {
+  const content = $("content");
+  const grid = content.querySelector(".grid");
+
+  /*
+    L'indice « Glissez... » disparaît dès le premier glissement réussi.
+    localStorage peut être indisponible (navigation privée) : try/catch.
+  */
+  const SWIPED_KEY = "foreverCompanion:swiped";
+  try { if (localStorage.getItem(SWIPED_KEY)) content.classList.add("swiped"); } catch { /* sans importance */ }
+
+  const applyMode = () => {
+    content.classList.toggle("paged", PHONE.matches);
+    showTab(currentTab);
+  };
+  PHONE.addEventListener("change", applyMode);
+  applyMode();
+
+  // Toucher un onglet : sur téléphone, on ouvre la carte au lieu de sauter dans la page.
+  document.querySelector(".tabs").addEventListener("click", (e) => {
+    const a = e.target.closest("a");
+    if (!a || !PHONE.matches) return;
+    e.preventDefault();
+    const ids = tabIds();
+    const to = a.hash.slice(1);
+    showTab(to, Math.sign(ids.indexOf(to) - ids.indexOf(currentTab)));
+  });
+
+  /*
+    Glissement du doigt. On suit le doigt (la carte bouge avec lui), puis
+    au lâcher : si le doigt a parcouru plus de 25 % de la largeur, ou est
+    parti vite, on change d'onglet ; sinon la carte revient en place.
+    - Si le doigt part plutôt à la verticale, c'est un défilement normal
+      de la page : on ne fait rien (le CSS "touch-action: pan-y" laisse
+      ce défilement vertical au navigateur).
+    - Un glissement qui commence dans un champ de saisie, ou dans un
+      élément qui défile lui-même de côté, lui est laissé.
+  */
+  let start = null;
+  const card = () => $(currentTab);
+
+  const scrollsSideways = (node) => {
+    for (let n = node; n && n !== grid; n = n.parentElement) {
+      const ox = getComputedStyle(n).overflowX;
+      if ((ox === "auto" || ox === "scroll") && n.scrollWidth > n.clientWidth) return true;
+    }
+    return false;
+  };
+
+  grid.addEventListener("touchstart", (e) => {
+    start = null;
+    if (!content.classList.contains("paged") || e.touches.length !== 1) return;
+    if (e.target.closest("input, textarea, select") || scrollsSideways(e.target)) return;
+    const t = e.touches[0];
+    start = { x: t.clientX, y: t.clientY, time: e.timeStamp, dir: null };
+  }, { passive: true });
+
+  grid.addEventListener("touchmove", (e) => {
+    if (!start) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x, dy = t.clientY - start.y;
+    // On attend 10 px pour savoir si le geste est horizontal ou vertical.
+    if (!start.dir) {
+      if (Math.hypot(dx, dy) < 10) return;
+      start.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+      if (start.dir === "y") { start = null; return; }
+    }
+    // Au premier ou au dernier onglet, la carte résiste (elle bouge moins).
+    const ids = tabIds(), i = ids.indexOf(currentTab);
+    const edge = (dx > 0 && i === 0) || (dx < 0 && i === ids.length - 1);
+    card().style.transform = `translateX(${edge ? dx / 4 : dx}px)`;
+    start.dx = dx;
+  }, { passive: true });
+
+  const end = (e) => {
+    if (!start?.dir) { start = null; return; }
+    const { dx = 0, time } = start;
+    start = null;
+    const c = card();
+    const ids = tabIds(), i = ids.indexOf(currentTab);
+    const fast = Math.abs(dx) / Math.max(1, e.timeStamp - time) > 0.5; // px par ms
+    const go = Math.abs(dx) > grid.clientWidth * 0.25 || (fast && Math.abs(dx) > 30);
+    const next = dx < 0 ? i + 1 : i - 1;
+    c.style.transform = "";
+    if (!go || next < 0 || next >= ids.length) {
+      if (dx && !reducedMotion()) c.animate([{ transform: `translateX(${dx / (go ? 4 : 1)}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+      return;
+    }
+    showTab(ids[next], dx < 0 ? 1 : -1);
+    content.classList.add("swiped");
+    try { localStorage.setItem(SWIPED_KEY, "1"); } catch { /* sans importance */ }
+  };
+  grid.addEventListener("touchend", end);
+  grid.addEventListener("touchcancel", end);
+}
+
+/*
   Noms que l'on peut proposer : ceux connus du relais (route
   /api/characters), ceux du fichier de l'addon et ceux déjà suivis.
   Le résultat est gardé (cache) pour chaque adresse de relais + jeton.
@@ -1224,7 +1374,8 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
   });
   input.value = initial;
   const addBtn = el("button", { type: "button", class: "btn btn-primary", text: "Ajouter" });
-  const known = el("div", { class: "picker-known" });
+  // Propositions sous le champ : vide tant qu'on n'a rien tapé (voir refresh).
+  const known = el("div", { class: "picker-matches", role: "listbox", "aria-label": "Persos correspondants" });
   const status = el("div", { class: "picker-status", role: "status" });
   const accents = el("div", { class: "accent-bar" },
     el("span", { class: "muted small", text: "Accents :" }),
@@ -1234,7 +1385,7 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
   accents.addEventListener("pointerdown", (e) => { if (e.target.closest(".accent")) e.preventDefault(); });
   accents.addEventListener("click", (e) => {
     const b = e.target.closest(".accent");
-    if (b) insertAtCursor(input, b.dataset.ch);
+    if (b) { insertAtCursor(input, b.dataset.ch); refresh(); }
   });
 
   const isFollowed = (name) => getFollowed().some((n) => Sync.characterSlug(n) === Sync.characterSlug(name));
@@ -1289,11 +1440,27 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
     }
   }
 
-  // Persos connus du relais, pas encore suivis : un toucher suffit pour les ajouter.
+  /*
+    Autocomplétion : rien d'affiché d'office ; dès qu'on tape, les 5
+    premiers persos connus qui correspondent (Sync.matchNames), un toucher
+    suffit pour les ajouter. "Persos connus" = tous ceux que le relais a
+    déjà trouvés sur Battle.net (Battle.net ne fournit pas la liste de
+    tous les persos d'un royaume), plus ceux du fichier de l'addon.
+    "turn" ignore une réponse arrivée après une frappe plus récente.
+  */
+  let turn = 0;
   async function refresh() {
-    const list = [...new Set((await knownNames(getSettings())).map((n) => n.normalize("NFC")))].filter((n) => !isFollowed(n));
-    known.replaceChildren(...(list.length ? [el("span", { class: "muted small", text: "Persos connus, touchez pour ajouter : " }), ...list.slice(0, 12).map(nameChip)] : []));
+    const typed = input.value;
+    const mine = ++turn;
+    if (!typed.trim()) return known.replaceChildren();
+    const names = (await knownNames(getSettings())).filter((n) => !isFollowed(n));
+    if (mine !== turn) return;
+    const matches = Sync.matchNames(typed, names, 5);
+    known.replaceChildren(...matches.map((n) => el("button", {
+      type: "button", class: "name-chip match", role: "option", "data-name": n, text: n,
+    })));
   }
+  input.addEventListener("input", refresh);
 
   addBtn.addEventListener("click", () => tryAdd(input.value));
   input.addEventListener("keydown", (e) => {
@@ -1302,7 +1469,7 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
   });
   refresh();
   return {
-    node: el("div", { class: "picker" }, known, el("div", { class: "picker-row" }, input, addBtn), accents, status),
+    node: el("div", { class: "picker" }, el("div", { class: "picker-row" }, input, addBtn), known, accents, status),
     refresh,
     focus: () => input.focus(),
     tryAdd,
@@ -1824,6 +1991,8 @@ function setupUi() {
 
   // Infobulles des objets et des talents (voir setupTips).
   setupTips();
+  // Onglets en pages et glissement du doigt, sur téléphone (voir setupSwipeTabs).
+  setupSwipeTabs();
   $("inv-search").addEventListener("input", () => renderInventory(currentCharacter().character));
 
   // Bouton "Installer" (Chrome, Edge, Android). Sur iPhone : Partager > Sur l'écran d'accueil.

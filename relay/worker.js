@@ -74,7 +74,7 @@ const ADDON_KEY = "addon:savedvariables";
 const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ainsi dire jamais
 const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
 const KNOWN_KEY = "known:characters";    // noms des personnages déjà trouvés sur Battle.net
-const MAX_KNOWN = 50;
+const MAX_KNOWN = 3000; // noms proposés par l'autocomplétion de la PWA
 const PUBLIC_FRESH_MIN_AGE = 120;        // sans jeton, ?fresh=1 n'est suivi que si le cache a plus de 2 min
 
 // Sous-ressources demandées à l'API pour un personnage.
