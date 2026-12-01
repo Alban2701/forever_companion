@@ -34,9 +34,9 @@ flowchart LR
     W <--> KV
   end
   BN["API Battle.net<br/>profile-forever-eu"]
-  Py -- "PUT /api/addon" --> W
+  Py -- "PUT /api/pair<br/>(code de jumelage)" --> W
   W -- "OAuth + lecture du profil" --> BN
-  Tel["PWA sur le téléphone"] -- "GET /api/addon<br/>GET /api/character/nom" --> W
+  Tel["PWA sur le téléphone"] -- "GET /api/pair<br/>GET /api/character/nom" --> W
 ```
 
 Deux sources se complètent :
@@ -199,54 +199,45 @@ curl -s -H "Authorization: Bearer $FC_SYNC_TOKEN" "https://forever-relay.VOTRE-S
 
 ## 5. Lancer l'envoi automatique sur le PC
 
-Le script [`tools/sync/push_savedvariables.py`](../tools/sync/push_savedvariables.py)
-n'utilise que Python 3, déjà présent sur Debian.
+Un addon WoW ne peut pas aller sur Internet : il range ses données dans
+`ForeverCompanion.lua`, que le jeu n'écrit qu'à la déconnexion ou après un
+`/reload`. Le petit programme
+[`tools/sync/push_savedvariables.py`](../tools/sync/push_savedvariables.py)
+(Python 3 seulement, déjà présent sur Debian) fait le lien. Il n'y a plus
+rien à configurer :
 
-1. Configuration (une seule fois). Le script demande l'adresse du relais,
-   le chemin complet de `ForeverCompanion.lua` et le jeton (saisie masquée) :
+- il **trouve tout seul** le fichier (Windows, Wine, Lutris, Steam/Proton) ;
+- il **lit le code de jumelage** que l'addon range dans le fichier, et
+  envoie le fichier au relais avec ce code (route `/api/pair`). Plus besoin
+  du jeton de synchro (SYNC_TOKEN) pour l'addon.
 
-   ```bash
-   python3 tools/sync/push_savedvariables.py --setup
-   ```
-
-   Le fichier est rangé dans `~/.config/forever-companion/sync.ini`, lisible
-   par vous seul. Sous Linux avec Lutris, Steam (Proton) ou Wine, le chemin
-   ressemble à
-   `~/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/<dossier Forever>/WTF/Account/<COMPTE>/SavedVariables/ForeverCompanion.lua`.
-   Pour le trouver :
+1. Installation, **une seule fois** (démarrage automatique à chaque ouverture de session) :
 
    ```bash
-   find ~ -name ForeverCompanion.lua -path "*SavedVariables*" 2>/dev/null
+   python3 tools/sync/push_savedvariables.py --install
    ```
 
-2. Premier envoi, pour tester :
+   Sous Linux, cela crée et lance le service systemd utilisateur
+   `forever-companion-sync` (sous Windows : un raccourci dans Démarrage).
+   Pour voir ce qu'il fait : `journalctl --user -u forever-companion-sync -f`.
+   Pour l'enlever : `--uninstall`.
 
-   ```bash
-   python3 tools/sync/push_savedvariables.py --once
-   ```
+2. En jeu, tapez `/fc` : l'addon affiche le **code de jumelage**
+   (ex. `K7QM-3XZD-P9HW`). Tapez `/reload` une fois pour que le fichier
+   soit écrit avec ce code. Le programme l'envoie dans les secondes qui
+   suivent, et affiche aussi le code et un lien tout prêt pour le téléphone.
 
-3. Envoi automatique en continu au démarrage de la session (service systemd utilisateur) :
+3. Sur le téléphone : **Réglages, Addon WoW**, entrez le code, Enregistrer.
+   Ou ouvrez le lien affiché par le programme.
 
-   ```bash
-   mkdir -p ~/.config/systemd/user && cp tools/sync/forever-companion-sync.service ~/.config/systemd/user/
-   ```
+Le programme vérifie le fichier toutes les 5 secondes. En cas de coupure
+réseau, il réessaie de plus en plus espacé (jusqu'à 5 minutes). Code
+divulgué ? `/fc nouveau-code` en jeu, `/reload`, puis entrez le nouveau
+code sur le téléphone.
 
-   Si votre dépôt n'est pas dans `~/Documents/projects/companion_forever/forever-companion`,
-   corrigez la ligne `ExecStart` du fichier copié. Puis :
-
-   ```bash
-   systemctl --user daemon-reload && systemctl --user enable --now forever-companion-sync
-   ```
-
-   Pour voir les envois en direct :
-
-   ```bash
-   journalctl --user -u forever-companion-sync -f
-   ```
-
-Le script vérifie le fichier toutes les 5 secondes et l'envoie dès que le
-jeu l'a réécrit (déconnexion ou `/reload`). En cas de coupure réseau, il
-réessaie de plus en plus espacé (jusqu'à 5 minutes).
+Cas particuliers : dossier de WoW inhabituel, autre relais, ou ancien mode
+avec SYNC_TOKEN : `python3 tools/sync/push_savedvariables.py --setup`.
+Envoi unique pour tester : `--once`.
 
 ## 6. Configurer la PWA (PC puis téléphone)
 

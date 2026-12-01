@@ -195,6 +195,12 @@ runTimers()
 fire("TRADE_SKILL_SHOW")
 SlashCmdList.FCOMPANION("")
 SlashCmdList.FCOMPANION("status")
+-- Code de jumelage : créé au premier chargement, au format XXXX-XXXX-XXXX.
+local code = ForeverCompanionDB.pairCode
+assert(type(code) == "string" and code:match("^%w%w%w%w%-%w%w%w%w%-%w%w%w%w$"), "code de jumelage absent ou mal formé")
+SlashCmdList.FCOMPANION("code")
+SlashCmdList.FCOMPANION("nouveau-code")
+assert(ForeverCompanionDB.pairCode ~= code, "/fc nouveau-code devrait changer le code")
 fire("PLAYER_LOGOUT")
 
 for _, m in ipairs(chat) do print((m:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end

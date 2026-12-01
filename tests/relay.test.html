@@ -198,7 +198,7 @@
       mockBattleNet();
       const r = await call("/api/health", makeEnv(), { headers: AUTH });
       const body = await r.json();
-      assertEqual(body, { ok: true, authenticated: true, publicRead: true, battlenet: true, kv: true, namespace: "profile-forever-eu", staticNamespace: "static-forever-eu", region: "eu" });
+      assertEqual(body, { ok: true, authenticated: true, publicRead: true, battlenet: true, kv: true, pairing: true, namespace: "profile-forever-eu", staticNamespace: "static-forever-eu", region: "eu" });
       assert(!JSON.stringify(body).includes("secret"), "aucun secret dans la réponse");
     });
 
@@ -493,6 +493,65 @@
       assertEqual(r.status, 200);
       assertEqual((await r.json()).identity.name, "Maelok Sorciédok");
       assertEqual(JSON.parse(env.ADDON_KV.store.get("known:characters").value), ["Maelok Sorciédok", "Zoé"]);
+    });
+
+    /* ---------------- Jumelage (code affiché par /fc en jeu) ---------------- */
+
+    const PAIR = "K7QM-3XZD-P9HW";
+    const PAIRED_LUA = `ForeverCompanionDB = {\n\t["formatVersion"] = 1,\n\t["pairCode"] = "${PAIR}",\n\t["characters"] = {},\n}\n`;
+
+    test("jumelage : PUT puis GET avec le code, sans jeton", async () => {
+      const env = makeEnv();
+      const put = await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR }, body: PAIRED_LUA });
+      assertEqual(put.status, 200);
+      const { uploadedAt } = await put.json();
+      // Le code peut être tapé en minuscules et sans tirets.
+      const get = await call("/api/pair", env, { headers: { "X-Pair-Code": "k7qm 3xzd p9hw" } });
+      assertEqual(get.status, 200);
+      assertEqual(await get.text(), PAIRED_LUA);
+      assertEqual(Number(get.headers.get("X-Uploaded-At")), uploadedAt);
+    });
+
+    test("jumelage : le relais ne garde qu'une empreinte du code, avec expiration", async () => {
+      const env = makeEnv();
+      await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR }, body: PAIRED_LUA });
+      const keys = [...env.ADDON_KV.store.keys()];
+      assertEqual(keys.length, 1);
+      assert(/^pair:[0-9a-f]{64}$/.test(keys[0]), "clé = empreinte SHA-256");
+      assert(!keys[0].includes("K7QM"), "le code n'apparaît pas en clair");
+      assert(env.ADDON_KV.store.get(keys[0]).ttl > 0, "expiration posée");
+    });
+
+    test("jumelage : autre code = 404, code absent ou mal formé = 400", async () => {
+      const env = makeEnv();
+      await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR }, body: PAIRED_LUA });
+      const other = await call("/api/pair", env, { headers: { "X-Pair-Code": "AAAA-BBBB-CCCC" } });
+      assertEqual(other.status, 404);
+      assert((await other.json()).error.includes("/fc"));
+      assertEqual((await call("/api/pair", env)).status, 400);
+      assertEqual((await call("/api/pair", env, { headers: { "X-Pair-Code": "ABC" } })).status, 400);
+    });
+
+    test("jumelage : refuse un fichier qui ne porte pas ce code", async () => {
+      const env = makeEnv();
+      const r = await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": "AAAA-BBBB-CCCC" }, body: PAIRED_LUA });
+      assertEqual(r.status, 400);
+      const r2 = await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR }, body: "AutreAddonDB = {}" });
+      assertEqual(r2.status, 400);
+      assertEqual(env.ADDON_KV.store.size, 0);
+    });
+
+    test("jumelage : envois limités par IP (429)", async () => {
+      const env = makeEnv({ PAIR_PUT_PER_10_MIN: "2" });
+      const put = () => call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR, "CF-Connecting-IP": "1.2.3.4" }, body: PAIRED_LUA });
+      assertEqual((await put()).status, 200);
+      assertEqual((await put()).status, 200);
+      assertEqual((await put()).status, 429);
+    });
+
+    test("jumelage : CORS autorise l'en-tête X-Pair-Code", async () => {
+      const r = await worker.fetch(reqWithOrigin("/api/pair", "OPTIONS", "https://pwa.example"), makeEnv(), {});
+      assert(r.headers.get("Access-Control-Allow-Headers").includes("X-Pair-Code"));
     });
 
     test("noms connus : refusé sans jeton si le relais est privé", async () => {

@@ -45,7 +45,10 @@ const state = {
   icons: {},         // { idObjet: adresse de l'icône } : mémorisé pour les objets venus de l'addon
   renderBoxes: {},   // { adresseDuRendu: rectangle occupé par le personnage } (voir frameRender)
   charErrors: {},    // { slug: message } : dernier échec Battle.net par personnage (non mémorisé)
+  demo: false,       // vrai si les données de l'addon sont celles de l'exemple (personnage fictif)
 };
+
+const DEMO_FILE_NAME = "exemple (données fictives)";
 
 const Sync = window.ForeverSync;
 // Préfixe des clés des personnages absents du fichier de l'addon : "bn:brêle-étendard".
@@ -158,7 +161,7 @@ function parseSavedVariables(text) {
     throw new Error("Ce fichier ne contient pas ForeverCompanionDB. Choisissez ForeverCompanion.lua (et non ForeverCompanion.lua.bak).");
   }
   if (!db.characters || typeof db.characters !== "object" || Object.keys(db.characters).length === 0) {
-    throw new Error("Aucun personnage dans le fichier. Connectez-vous en jeu, tapez /fcompanion puis /reload.");
+    throw new Error("Aucun personnage dans le fichier. Connectez-vous en jeu, tapez /fc puis /reload.");
   }
   if (num(db.formatVersion) > SUPPORTED_FORMAT) {
     showMessage(`Format de données v${db.formatVersion} plus récent que l'appli (v${SUPPORTED_FORMAT}). Certaines infos peuvent manquer.`);
@@ -178,10 +181,14 @@ async function loadFile(file) {
   }
 }
 
-function loadText(text, fileName, { quiet = false, uploadedAt = null } = {}) {
+function loadText(text, fileName, { quiet = false, uploadedAt = null, demo = false } = {}) {
   if (!quiet) showMessage("");
   const db = parseSavedVariables(text); // peut lever une erreur, gérée par l'appelant
+  // De vraies données remplacent l'exemple ; l'exemple, lui, ne remplace pas de vraies données
+  // envoyées par le PC (elles reviendraient à la prochaine mise à jour, mais autant les garder).
+  if (state.db && !state.demo && demo) state.selected = null;
   state.db = db;
+  state.demo = demo;
   state.fileName = fileName;
   state.loadedAt = Date.now();
   state.addonUploadedAt = uploadedAt;
@@ -197,15 +204,29 @@ function loadText(text, fileName, { quiet = false, uploadedAt = null } = {}) {
   fetch(url) télécharge une ressource et renvoie une Promise.
   Ici on charge le fichier d'exemple livré avec l'appli. Grâce au service
   worker, cela fonctionne aussi hors ligne.
+  L'exemple prend la place du fichier de l'addon : « Retirer l'exemple »
+  l'efface, et la prochaine mise à jour ramène les vraies données.
 */
 async function loadDemo() {
   try {
     const response = await fetch("demo/ForeverCompanion.lua");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    loadText(await response.text(), "exemple (données fictives)");
+    state.selected = null;
+    // Pas de message en plus : la bannière au-dessus de la fiche dit déjà ce que c'est.
+    loadText(await response.text(), DEMO_FILE_NAME, { quiet: true, demo: true });
   } catch (err) {
     showMessage(`Exemple indisponible : ${err.message}`, true);
   }
+}
+
+function removeDemo() {
+  if (!state.demo) return;
+  Object.assign(state, { db: null, demo: false, fileName: null, loadedAt: null, addonUploadedAt: null, selected: null });
+  save();
+  render();
+  showMessage("Exemple retiré.");
+  // Les vraies données de l'addon (code de jumelage) reviennent tout de suite.
+  if (Sync.hasAddonLink(Sync.loadSettings())) syncNow({ auto: true });
 }
 
 /* ======================================================================
@@ -220,7 +241,7 @@ function save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       db: state.db, fileName: state.fileName, loadedAt: state.loadedAt, selected: state.selected,
       addonUploadedAt: state.addonUploadedAt, apiByChar: state.apiByChar, lastSync: state.lastSync, icons: state.icons,
-      renderBoxes: state.renderBoxes,
+      renderBoxes: state.renderBoxes, demo: state.demo,
     }));
   } catch (err) {
     console.warn("Sauvegarde locale impossible", err);
@@ -242,6 +263,8 @@ function restore() {
     }
     if (!state.apiByChar || typeof state.apiByChar !== "object") state.apiByChar = {};
     if (!state.icons || typeof state.icons !== "object") state.icons = {};
+    // Exemple chargé par une version précédente (sans le drapeau "demo") : reconnu à son nom.
+    state.demo = Boolean(state.demo) || state.fileName === DEMO_FILE_NAME;
     state.charErrors = {};
   } catch (err) {
     console.warn("Données mémorisées illisibles, ignorées", err);
@@ -250,7 +273,7 @@ function restore() {
 
 function clearSaved({ quiet = false } = {}) {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* rien à faire */ }
-  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, apiByChar: {}, lastSync: null, icons: {}, renderBoxes: {}, charErrors: {} });
+  Object.assign(state, { db: null, demo: false, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, apiByChar: {}, lastSync: null, icons: {}, renderBoxes: {}, charErrors: {} });
   render();
   if (!quiet) showMessage("Infos mémorisées effacées. Elles reviendront à la prochaine mise à jour.");
 }
@@ -324,6 +347,10 @@ function render() {
   const entry = visitEntry() ?? followed;
   renderRoster(entries);
   renderVisitBar();
+  $("demo-banner").hidden = !state.demo;
+  $("demo-remove-2").hidden = !state.demo;
+  $("demo-btn-2").hidden = state.demo;
+  showAddonParts(Boolean(entry?.addonKey));
   if ($("content").hidden) return;
   if (!entry) {
     $("content").dataset.view = "empty";
@@ -355,6 +382,19 @@ function render() {
   renderReputations(c);
   renderAchievements(c);
   renderGuild(entry, c);
+}
+
+/*
+  Éléments qui n'existent qu'avec l'addon (sacs et or : Battle.net ne les
+  fournit pas). Sans données de l'addon pour le perso affiché, on cache
+  l'onglet Inventaire au lieu d'afficher une carte vide. L'or, la zone,
+  l'expérience et les objectifs de quête ne s'affichent déjà que s'ils
+  existent.
+*/
+function showAddonParts(hasAddon) {
+  $("inventory").hidden = !hasAddon;
+  document.querySelector('.tabs a[href="#inventory"]').hidden = !hasAddon;
+  if (!hasAddon && currentTab === "inventory") showTab("sheet");
 }
 
 /*
@@ -969,7 +1009,7 @@ function renderInventory(c) {
 
   fill("inventory",
     sourceLine("inventory"),
-    !c.bags ? el("p", { class: "empty", text: "Les sacs et l'or viennent de l'addon, envoyés par le script PC (Battle.net ne les fournit pas). Sans WoW sur le PC ou sans le script, cette section reste vide : c'est normal." }) : null,
+    !c.bags ? el("p", { class: "empty", text: "Sacs non exportés par l'addon pour ce personnage." }) : null,
     total ? el("p", { class: "muted small", text: `Sacs : ${used} / ${total} emplacements utilisés · ${all.length} objets différents` }) : null,
     items.length
       ? el("ul", { class: "list" }, items.map((it) =>
@@ -1213,7 +1253,8 @@ function insertAtCursor(input, text) {
 */
 const PHONE = window.matchMedia("(max-width: 719px) and (pointer: coarse)");
 let currentTab = "sheet";
-const tabLinks = () => [...document.querySelectorAll(".tabs a")];
+// Onglets visibles seulement (Inventaire est caché sans données de l'addon).
+const tabLinks = () => [...document.querySelectorAll(".tabs a")].filter((a) => !a.hidden);
 const tabIds = () => tabLinks().map((a) => a.hash.slice(1));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -1513,11 +1554,27 @@ async function checkConnection(settings, out) {
     if (h.authenticated) lines.push(line("ok", "Code d'accès du PC accepté : sacs et or envoyés par le PC"));
     else if (settings.token) lines.push(line("bad", "Code d'accès du PC refusé"));
     if (h.authenticated && !h.kv) lines.push(line("info", "Stockage KV absent sur le relais : pas de fichier de l'addon"));
+    if (settings.pairCode) lines.push(await checkPairing(settings));
     out.replaceChildren(...lines);
     return Boolean(h.battlenet);
   } catch (err) {
     out.replaceChildren(line("bad", err.message));
     return false;
+  }
+}
+
+/*
+  Vérifie le code de jumelage : le PC a-t-il déjà envoyé quelque chose
+  avec ce code ? Renvoie une ligne pour la liste de vérification.
+*/
+async function checkPairing(settings) {
+  const line = (kind, text) => el("li", { class: kind, text });
+  try {
+    const { uploadedAt } = await Sync.fetchAddon(settings);
+    return line("ok", `Addon relié : dernier envoi du PC ${Sync.timeAgo(uploadedAt)}`);
+  } catch (err) {
+    if (err.status === 404) return line("info", "Code enregistré, mais le PC n'a encore rien envoyé. Vérifiez que le programme du PC tourne, puis tapez /reload en jeu.");
+    return line("bad", err.message);
   }
 }
 
@@ -1651,9 +1708,6 @@ function setupWelcome() {
     showMessage("C'est prêt ! Changez de perso avec la barre du haut, et touchez « + » pour en ajouter.");
   });
 
-  const dz = $("dropzone");
-  dz.addEventListener("click", () => $("file-input").click());
-  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
   $("demo-btn").addEventListener("click", loadDemo);
   $("quick-demo").addEventListener("click", loadDemo);
   // Avec un relais par défaut, on arrive directement sur le nom du perso.
@@ -1677,6 +1731,7 @@ function formSettings() {
   return {
     relayUrl: Sync.normalizeRelayUrl(form.relayUrl.value) || Sync.defaultRelayUrl(),
     token: form.token.value.trim(),
+    pairCode: Sync.formatPairCode(form.pairCode.value) ?? "",
     characters: draft.characters,
     auto: form.auto.checked,
   };
@@ -1699,6 +1754,10 @@ function openSettings() {
   $("advanced").open = !Sync.defaultRelayUrl() || Boolean(s.token) || !s.relayUrl;
   form.token.value = s.token;
   form.token.type = "password";
+  form.pairCode.value = s.pairCode;
+  $("settings-pair-test").replaceChildren();
+  // Replié tant que l'addon n'est pas relié : il reste discret pour qui n'a que Battle.net.
+  $("addon-settings").open = Boolean(s.pairCode);
   form.querySelector("[data-reveal]").textContent = "Afficher";
   form.auto.checked = s.auto;
   form.setupLink.value = "";
@@ -1723,13 +1782,25 @@ function openSettings() {
   $("settings-dialog").showModal();
 }
 
-function saveSettingsForm() {
+function saveSettingsForm(e) {
   const before = Sync.loadSettings();
   const next = formSettings();
+  // Code de jumelage tapé mais incomplet : on le signale au lieu de l'oublier sans rien dire.
+  const typed = $("settings-form").pairCode.value.trim();
+  if (typed && !next.pairCode) {
+    e?.preventDefault(); // la fenêtre reste ouverte
+    $("addon-settings").open = true;
+    $("settings-pair-test").replaceChildren(el("li", { class: "bad", text: "Le code de jumelage a 12 lettres et chiffres, comme K7QM-3XZD-P9HW (/fc en jeu)." }));
+    return;
+  }
+  // Addon délié (code effacé) : on oublie le fichier qui venait du relais.
+  if (!Sync.hasAddonLink(next) && Sync.hasAddonLink(before) && state.addonUploadedAt && !state.demo) {
+    Object.assign(state, { db: null, fileName: null, loadedAt: null, addonUploadedAt: null });
+  }
   Sync.saveSettings(next);
   Object.assign(state.apiByChar, draft.apis);
   // Nouveau relais ou nouveau code : les anciennes infos Battle.net ne sont peut-être plus valables.
-  if (before.relayUrl !== next.relayUrl || before.token !== next.token) state.charErrors = {};
+  if (before.relayUrl !== next.relayUrl || before.token !== next.token || before.pairCode !== next.pairCode) state.charErrors = {};
   pruneApi();
   save();
   render();
@@ -1829,13 +1900,13 @@ const pageUrl = () => location.origin + location.pathname.replace(/index\.html$/
 let shareSettings = null;
 
 function drawShare() {
-  const withToken = Boolean(shareSettings.token) && $("share-with-token").checked;
+  const withToken = Sync.hasAddonLink(shareSettings) && $("share-with-token").checked;
   const link = Sync.buildSetupLink(pageUrl(), shareSettings, { withToken });
   $("share-qr").replaceChildren(qrSvg(link));
   $("share-link").value = link;
   $("share-copy").textContent = "Copier le lien";
   $("share-token-note").textContent = withToken
-    ? "Ce code contient votre code d'accès du PC : ne le montrez qu'à vos propres appareils."
+    ? "Ce QR code contient votre code de jumelage : ne le montrez qu'à vos propres appareils."
     : "Ce code ne contient que l'adresse du relais et vos persos : vous pouvez le partager avec un ami.";
 }
 
@@ -1845,7 +1916,7 @@ function openShare() {
     $("settings-test").replaceChildren(el("li", { class: "bad", text: "Indiquez d'abord l'adresse du relais." }));
     return;
   }
-  $("share-token-row").hidden = !shareSettings.token;
+  $("share-token-row").hidden = !Sync.hasAddonLink(shareSettings);
   $("share-with-token").checked = false;
   $("share-local").hidden = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   drawShare();
@@ -1879,10 +1950,14 @@ function applySetupLinkFromUrl() {
   }
   const host = new URL(setup.relayUrl).host;
   const who = setup.characters.length ? ` pour ${setup.characters.join(", ")}` : "";
-  if (!window.confirm(`Régler l'appli avec le relais ${host}${who} ?`)) return false;
+  const pair = setup.pairCode ? `, relié à l'addon (code ${setup.pairCode})` : "";
+  if (!window.confirm(`Régler l'appli avec le relais ${host}${who}${pair} ?`)) return false;
   // Les persos déjà suivis sur cet appareil sont gardés.
   const current = Sync.loadSettings();
-  applySettings({ ...current, relayUrl: setup.relayUrl, token: setup.token, characters: [...current.characters, ...setup.characters], auto: true });
+  applySettings({
+    ...current, relayUrl: setup.relayUrl, token: setup.token || current.token, pairCode: setup.pairCode || current.pairCode,
+    characters: [...current.characters, ...setup.characters], auto: true,
+  });
   showMessage("Appli configurée sur cet appareil.");
   return true;
 }
@@ -1891,6 +1966,18 @@ function setupSync() {
   $("sync-btn").addEventListener("click", () => syncNow({ fresh: true }));
   $("settings-btn").addEventListener("click", openSettings);
   $("settings-test-btn").addEventListener("click", () => checkConnection(formSettings(), $("settings-test")));
+  // Code de jumelage complet : on vérifie tout de suite s'il a déjà reçu quelque chose du PC.
+  $("settings-form").pairCode.addEventListener("change", async () => {
+    const s = formSettings();
+    const out = $("settings-pair-test");
+    if (!s.pairCode) {
+      out.replaceChildren($("settings-form").pairCode.value.trim() ? el("li", { class: "bad", text: "Il faut 12 lettres et chiffres, comme K7QM-3XZD-P9HW." }) : "");
+      return;
+    }
+    $("settings-form").pairCode.value = s.pairCode;
+    out.replaceChildren(el("li", { class: "muted", text: "Vérification…" }));
+    out.replaceChildren(await checkPairing(s));
+  });
   $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
   $("share-btn").addEventListener("click", openShare);
   $("share-with-token").addEventListener("change", drawShare);
@@ -1904,6 +1991,7 @@ function setupSync() {
     const form = $("settings-form");
     form.relayUrl.value = setup.relayUrl;
     form.token.value = setup.token;
+    if (setup.pairCode) form.pairCode.value = setup.pairCode;
     for (const n of setup.characters) if (!draft.characters.includes(n)) draft.characters.push(n);
     renderDraftChars();
     e.target.value = "";
@@ -1976,21 +2064,20 @@ function setupUi() {
   });
 
   /*
-    Glisser-déposer du fichier n'importe où dans la page (ordinateur).
+    Glisser-déposer du fichier n'importe où dans la page (ordinateur) :
+    reste possible pour qui n'utilise pas le programme du PC, sans zone
+    dédiée à l'écran.
     On empêche le navigateur d'ouvrir le fichier lui-même.
   */
-  const dz = $("dropzone");
-  ["dragenter", "dragover"].forEach((type) => document.addEventListener(type, (e) => {
-    e.preventDefault();
-    dz.classList.add("is-over");
-  }));
-  ["dragleave", "drop"].forEach((type) => document.addEventListener(type, () => dz.classList.remove("is-over")));
+  ["dragenter", "dragover"].forEach((type) => document.addEventListener(type, (e) => e.preventDefault()));
   document.addEventListener("drop", (e) => {
     e.preventDefault();
     if (e.dataTransfer?.files?.[0]) loadFile(e.dataTransfer.files[0]);
   });
 
   $("demo-btn-2").addEventListener("click", () => { $("settings-dialog").close(); loadDemo(); });
+  $("demo-remove").addEventListener("click", removeDemo);
+  $("demo-remove-2").addEventListener("click", () => { $("settings-dialog").close(); removeDemo(); });
   setupRevealButtons();
   setupWelcome();
 

@@ -20,6 +20,13 @@
   Le code d'accès (SYNC_TOKEN) ne sert plus qu'au fichier de l'addon
   (sacs, or), envoyé par le PC : lui reste privé.
 
+  Jumelage (recommandé, sans SYNC_TOKEN) : l'addon crée un code de
+  jumelage (/fc en jeu) rangé dans ForeverCompanion.lua. Le script du PC
+  l'y lit et envoie le fichier avec ce code ; le téléphone le récupère
+  avec le même code. Chaque code a son propre emplacement : plusieurs
+  joueurs peuvent utiliser le même relais sans voir les sacs des autres.
+  Le relais ne garde qu'une empreinte SHA-256 du code, jamais le code.
+
   Routes (lecture libre, sauf /api/addon qui exige toujours l'en-tête
   Authorization: Bearer <SYNC_TOKEN> ; avec PRIVATE="true", tout l'exige) :
     GET  /api/health                  vérifie la configuration (sans rien révéler)
@@ -32,6 +39,9 @@
          ?raw=1   renvoie les réponses brutes (débogage, avec le jeton seulement)
     GET  /api/addon                   dernier ForeverCompanion.lua reçu (texte)
     PUT  /api/addon                   envoie un nouveau ForeverCompanion.lua (script PC)
+    GET  /api/pair                    fichier de l'addon envoyé avec ce code de jumelage
+    PUT  /api/pair                    envoi du fichier par le script PC (code lu dans le fichier)
+         Ces deux routes exigent l'en-tête X-Pair-Code: <code>, pas de jeton.
 
   Configuration dans le tableau de bord Cloudflare (voir docs/SYNC.md) :
     Secrets   : BNET_CLIENT_ID, BNET_CLIENT_SECRET, SYNC_TOKEN
@@ -78,6 +88,8 @@ const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
 const KNOWN_KEY = "known:characters";    // noms des personnages déjà trouvés sur Battle.net
 const MAX_KNOWN = 3000; // noms proposés par l'autocomplétion de la PWA
 const PUBLIC_FRESH_MIN_AGE = 120;        // sans jeton, ?fresh=1 n'est suivi que si le cache a plus de 2 min
+const PAIR_TTL_SECONDS = 90 * 24 * 3600; // un fichier jumelé non renvoyé depuis 90 jours est effacé
+const PAIR_PUT_PER_10_MIN = 30;          // envois par IP et par tranche de 10 min (un /reload = 1 envoi)
 
 // Sous-ressources demandées à l'API pour un personnage.
 // "" = la fiche principale (/profile/wow/character/<slug>).
@@ -169,7 +181,7 @@ function corsHeaders(request, env) {
   const allowed = list(env.ALLOWED_ORIGINS);
   const headers = {
     "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Pair-Code",
     "Access-Control-Expose-Headers": "X-Uploaded-At, X-Cache, Retry-After",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
@@ -1021,6 +1033,73 @@ async function handleAddonPut(request, env) {
   return json({ ok: true, uploadedAt, size: text.length });
 }
 
+/*
+  Code de jumelage : "k7qm 3xzd-p9hw" et "K7QM-3XZD-P9HW" sont le même
+  code. On garde lettres et chiffres, en majuscules ; il en faut 12.
+*/
+function normalizePairCode(text) {
+  const code = String(text ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return code.length === 12 ? code : null;
+}
+
+/*
+  Clé KV d'un code : son empreinte SHA-256 (crypto.subtle, standard du
+  Web). Même si quelqu'un lisait le stockage KV, il ne pourrait pas en
+  déduire les codes. Les octets sont écrits en hexadécimal ("0f3a...").
+*/
+async function pairKey(code) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`forever-companion:${code}`));
+  return "pair:" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function requirePairCode(request) {
+  const code = normalizePairCode(request.headers.get("X-Pair-Code"));
+  if (!code) throw new HttpError(400, "Code de jumelage manquant ou mal formé (12 lettres et chiffres, comme K7QM-3XZD-P9HW).");
+  return code;
+}
+
+async function handlePairGet(request, env) {
+  if (!env.ADDON_KV) throw new HttpError(500, "Liaison KV ADDON_KV manquante sur le relais.");
+  const key = await pairKey(requirePairCode(request));
+  const { value, metadata } = await env.ADDON_KV.getWithMetadata(key);
+  if (value == null) {
+    throw new HttpError(404, "Rien reçu du PC pour ce code. Vérifiez le code (/fc en jeu), que le programme du PC tourne, puis faites /reload en jeu.");
+  }
+  return new Response(value, {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Uploaded-At": String(metadata?.uploadedAt ?? ""),
+    },
+  });
+}
+
+async function handlePairPut(request, env) {
+  if (!env.ADDON_KV) throw new HttpError(500, "Liaison KV ADDON_KV manquante sur le relais.");
+  const code = requirePairCode(request);
+  await rateLimit(request, env, "pair", num(env, "PAIR_PUT_PER_10_MIN", PAIR_PUT_PER_10_MIN), 600);
+  const text = await request.text();
+  if (!text.trim()) throw new HttpError(400, "Fichier vide.");
+  if (new TextEncoder().encode(text).length > MAX_ADDON_BYTES) throw new HttpError(413, "Fichier trop gros (5 Mo maximum).");
+  if (!/^\s*ForeverCompanionDB\s*=/m.test(text)) {
+    throw new HttpError(400, "Ce n'est pas un fichier ForeverCompanion.lua (ForeverCompanionDB absent).");
+  }
+  /*
+    Le code doit aussi figurer DANS le fichier : on ne peut envoyer que
+    le fichier qui porte ce code (évite qu'un code connu serve à ranger
+    n'importe quoi).
+  */
+  const inFile = /\["pairCode"\]\s*=\s*"([^"]*)"/.exec(text);
+  if (!inFile || normalizePairCode(inFile[1]) !== code) {
+    throw new HttpError(400, "Le code de jumelage ne correspond pas à celui du fichier.");
+  }
+  const key = await pairKey(code);
+  const uploadedAt = Math.floor(Date.now() / 1000);
+  // expirationTtl : KV efface tout seul la valeur si elle n'est pas renvoyée avant 90 jours.
+  await env.ADDON_KV.put(key, text, { expirationTtl: PAIR_TTL_SECONDS, metadata: { uploadedAt, size: text.length } });
+  return json({ ok: true, uploadedAt, size: text.length });
+}
+
 function handleHealth(env, authenticated) {
   // On indique seulement si chaque réglage est présent, jamais sa valeur.
   return json({
@@ -1029,6 +1108,7 @@ function handleHealth(env, authenticated) {
     publicRead: !isPrivate(env),
     battlenet: Boolean(env.BNET_CLIENT_ID && env.BNET_CLIENT_SECRET),
     kv: Boolean(env.ADDON_KV),
+    pairing: Boolean(env.ADDON_KV), // routes /api/pair disponibles
     namespace: conf(env, "BNET_NAMESPACE"),
     staticNamespace: staticNamespace(env),
     region: conf(env, "BNET_REGION"),
@@ -1062,6 +1142,12 @@ async function route(request, env, ctx) {
   if (g && request.method === "GET") return handleGuild(request, env, ctx, decodeURIComponent(g[1]), authenticated);
   if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
   if (path === "/api/characters" && request.method === "GET") return handleCharacters(env, authenticated);
+  // Jumelage : protégé par le code de jumelage lui-même, pas par le jeton.
+  if (path === "/api/pair" && request.method === "GET") {
+    if (!authenticated) await rateLimit(request, env, "req", num(env, "RATE_LIMIT_PER_MINUTE", 60), 60);
+    return handlePairGet(request, env);
+  }
+  if (path === "/api/pair" && request.method === "PUT") return handlePairPut(request, env);
   requireToken(); // tout le reste exige le jeton
   if (path === "/api/addon" && request.method === "GET") return handleAddonGet(env);
   if (path === "/api/addon" && request.method === "PUT") return handleAddonPut(request, env);

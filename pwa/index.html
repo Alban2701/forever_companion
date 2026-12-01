@@ -54,10 +54,6 @@
             <strong>Je règle moi-même</strong>
             <span>J'ai l'adresse d'un relais (le petit serveur qui interroge Battle.net).</span>
           </button>
-          <button class="choice" type="button" data-go="file">
-            <strong>J'ai WoW et l'addon sur cet ordinateur</strong>
-            <span>Ouvrir le fichier de l'addon, sans rien configurer.</span>
-          </button>
         </div>
         <button id="demo-btn" class="link" type="button">Juste voir un exemple</button>
       </div>
@@ -119,29 +115,22 @@
           <p class="muted small">Autres façons de commencer :</p>
           <ul>
             <li><button class="link" type="button" data-go="link">J'ai reçu un lien ou un QR code</button></li>
-            <li><button class="link" type="button" data-go="file">J'ai WoW et l'addon sur cet ordinateur</button></li>
             <li><button id="quick-demo" class="link" type="button">Voir un exemple</button></li>
             <li><button class="link" type="button" data-go="relay">J'utilise mon propre relais</button></li>
           </ul>
         </div>
       </div>
 
-      <div data-step="file" hidden>
-        <h2>Fichier de l'addon</h2>
-        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choisir le fichier ForeverCompanion.lua">
-          <p class="dropzone-title">Touchez ici ou déposez <code>ForeverCompanion.lua</code></p>
-        </div>
-        <p class="muted small">Il se trouve dans <code>World of Warcraft\&lt;dossier de Forever&gt;\WTF\Account\&lt;COMPTE&gt;\SavedVariables\</code>.</p>
-        <p class="muted small">Le jeu n'écrit ce fichier qu'à la déconnexion ou après un <code>/reload</code>. Pour l'avoir aussi sur le téléphone sans recopier le fichier, il faut le relais et le script PC (guide <code>docs/SYNC.md</code>).</p>
-        <div class="step-actions">
-          <button class="btn btn-ghost" type="button" data-go="start">Retour</button>
-        </div>
-      </div>
     </section>
 
     <p id="message" class="message" role="status" hidden></p>
 
     <div id="content" hidden>
+      <!-- Exemple chargé (personnage fictif) : on dit ce que c'est et comment le retirer -->
+      <p id="demo-banner" class="demo-banner" hidden>
+        <span>Ceci est un exemple avec un personnage fictif.</span>
+        <button id="demo-remove" class="btn btn-ghost btn-small" type="button">Retirer l'exemple</button>
+      </p>
       <!-- Barre des personnages : un bouton par perso, et « + » pour en ajouter un -->
       <nav id="roster" class="roster" aria-label="Personnages"></nav>
       <!-- Consultation d'un membre de guilde (lecture seule, voir guild.js) -->
@@ -196,7 +185,11 @@
         <label class="field-inline">
           <input name="auto" type="checkbox"> Mettre à jour automatiquement à l'ouverture de l'appli
         </label>
-        <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
+        <div class="row-actions">
+          <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
+          <button id="demo-btn-2" class="btn btn-ghost" type="button">Voir un exemple</button>
+          <button id="demo-remove-2" class="btn btn-ghost" type="button" hidden>Retirer l'exemple</button>
+        </div>
       </section>
 
       <!-- Réglages avancés : repliés quand un relais par défaut existe (config.js). -->
@@ -209,12 +202,12 @@
           <small id="relay-default-hint" class="hint" hidden>Laissez vide pour utiliser le relais de l'appli.</small>
         </label>
         <label class="field">
-          <span>Code d'accès du PC <em>(seulement si vous avez le script PC)</em></span>
+          <span>Ancien code d'accès du PC <em>(SYNC_TOKEN, remplacé par le code de jumelage)</em></span>
           <span class="secret-row">
             <input name="token" id="settings-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
             <button class="btn btn-ghost btn-small reveal" type="button" data-reveal="settings-token">Afficher</button>
           </span>
-          <small class="hint">Inutile pour voir vos persos. Ce code (le SYNC_TOKEN du relais) sert seulement à récupérer les sacs et l'or envoyés par le script de votre PC. Il reste sur cet appareil.</small>
+          <small class="hint">Inutile pour voir vos persos, et inutile avec le code de jumelage. Réservé au propriétaire du relais. Il reste sur cet appareil.</small>
         </label>
         <ul id="settings-test" class="checks" role="status"></ul>
         <button id="settings-test-btn" class="btn btn-ghost" type="button">Vérifier la connexion</button>
@@ -227,14 +220,26 @@
         </details>
       </details>
 
-      <section class="settings-section">
-        <h3>Fichier de l'addon</h3>
-        <p class="muted small">Uniquement sur un ordinateur où WoW et l'addon sont installés. Inutile si le script PC envoie déjà le fichier au relais.</p>
-        <div class="row-actions">
-          <label class="btn btn-ghost" for="file-input">Ouvrir ForeverCompanion.lua</label>
-          <button id="demo-btn-2" class="btn btn-ghost" type="button">Voir un exemple</button>
-        </div>
-      </section>
+      <!--
+        Addon WoW (facultatif) : sacs, or et objectifs de quête. Replié tant
+        qu'il n'est pas relié : l'appli marche très bien sans.
+      -->
+      <details id="addon-settings" class="settings-section advanced">
+        <summary><h3>Addon WoW <em class="muted small">(facultatif : sacs, or, objectifs de quête)</em></h3></summary>
+        <ol class="small steps">
+          <li>Installez l'addon ForeverCompanion dans WoW.</li>
+          <li>Sur le PC, lancez une fois <code>python3 tools/sync/push_savedvariables.py --install</code> : il démarrera ensuite tout seul.</li>
+          <li>En jeu, tapez <code>/fc</code> : l'addon affiche votre code de jumelage. Tapez <code>/reload</code> une fois.</li>
+          <li>Entrez ce code ici.</li>
+        </ol>
+        <label class="field">
+          <span>Code de jumelage</span>
+          <input name="pairCode" id="settings-pair" type="text" placeholder="K7QM-3XZD-P9HW" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="20">
+          <small class="hint">Il relie ce téléphone à votre PC. Gardez-le pour vous : il donne accès à vos sacs et à votre or.</small>
+        </label>
+        <ul id="settings-pair-test" class="checks" role="status"></ul>
+        <p class="muted small">Sans le programme du PC, vous pouvez aussi <label class="link" for="file-input">ouvrir ForeverCompanion.lua à la main</label> (sur l'ordinateur où WoW est installé).</p>
+      </details>
 
       <section class="settings-section">
         <h3>Données de cet appareil</h3>
@@ -268,7 +273,7 @@
     <div id="share-qr" class="qr-box"></div>
     <p id="share-local" class="message error small" hidden>Cette page est ouverte en local : le lien pointe vers ce PC. Ouvrez plutôt l'appli publiée (GitHub Pages) pour générer le code.</p>
     <label id="share-token-row" class="field-inline">
-      <input id="share-with-token" type="checkbox"> Inclure le code d'accès du PC (sacs et or)
+      <input id="share-with-token" type="checkbox"> Inclure le code de jumelage (sacs et or)
     </label>
     <p id="share-token-note" class="muted small"></p>
     <label class="field">

@@ -36,7 +36,7 @@ forever-companion/
 │   └── ForeverCompanion/          dossier à copier dans Interface\AddOns\
 │       ├── ForeverCompanion.toc   métadonnées, déclaration des SavedVariables
 │       ├── Collectors.lua         fonctions de lecture de l'API (une par type de donnée)
-│       └── Core.lua               événements, throttle, base de données, /fcompanion
+│       └── Core.lua               événements, throttle, base de données, code de jumelage, /fc
 ├── pwa/                           racine du site web (à servir telle quelle)
 │   ├── index.html
 │   ├── style.css
@@ -76,7 +76,7 @@ flowchart LR
 
 **Choix techniques, en bref**
 
-- **Addon en deux fichiers** : `Collectors.lua` ne fait que lire l'API et renvoyer des tables simples ; `Core.lua` gère les événements, le throttle (5 s minimum entre deux exports), le report hors combat et la commande `/fcompanion`. Cette séparation permet de tester les collecteurs hors du jeu.
+- **Addon en deux fichiers** : `Collectors.lua` ne fait que lire l'API et renvoyer des tables simples ; `Core.lua` gère les événements, le throttle (5 s minimum entre deux exports), le report hors combat et la commande `/fc` (alias `/fcompanion`). Cette séparation permet de tester les collecteurs hors du jeu.
 - **API défensive** : chaque fonction est cherchée dynamiquement puis appelée dans un `pcall`. Pour les sacs et les quêtes, deux chemins existent (ancienne API Classic et espaces de noms `C_*`). Les « valeurs secrètes » introduites avec Midnight sont neutralisées via `issecretvalue` quand cette fonction existe.
 - **Une base par compte**, indexée par `"Nom-Royaume"`, avec `formatVersion = 1` pour pouvoir faire évoluer le format.
 - **PWA sans framework ni build** : trois scripts classiques, rendu par `createElement` + `textContent` (aucune injection HTML possible), mémorisation dans `localStorage`, service worker « cache d'abord ».
@@ -125,15 +125,17 @@ Un exemple complet généré par l'addon se trouve dans [pwa/demo/ForeverCompani
    Le nom du dossier doit être exactement `ForeverCompanion` (identique au nom du `.toc`). Créez `Interface\AddOns` s'il n'existe pas.
    Résultat attendu : `...\Interface\AddOns\ForeverCompanion\ForeverCompanion.toc`.
 3. Lancez le jeu. À l'écran de sélection des personnages, cliquez sur **AddOns** (en bas à gauche), cochez **Forever Companion**. S'il est marqué « Obsolète », cochez « Charger les addons obsolètes » (ou mettez à jour la ligne `## Interface:` du `.toc`).
-4. En jeu, tapez `/fcompanion help`.
+4. En jeu, tapez `/fc help`.
 
 ### Commandes
 
 | Commande | Effet |
 |---|---|
-| `/fcompanion` | Exporte immédiatement (hors combat) et affiche un message de confirmation |
-| `/fcompanion status` | Nombre de personnages, date du dernier export, métiers dont les recettes sont connues |
-| `/fcompanion help` | Aide |
+| `/fc` (ou `/fcompanion`) | Exporte immédiatement (hors combat) et affiche le code de jumelage |
+| `/fc code` | Affiche le code de jumelage, à entrer dans l'appli (Réglages, Addon WoW) |
+| `/fc nouveau-code` | Remplace le code de jumelage (l'ancien ne marche plus) |
+| `/fc status` | Nombre de personnages, date du dernier export, métiers dont les recettes sont connues |
+| `/fc help` | Aide |
 
 **Important : le fichier n'est écrit sur le disque qu'à la déconnexion, en quittant le jeu ou après un `/reload` tapé par vous.** L'addon met à jour la table en mémoire en continu, mais le jeu ne l'enregistre qu'à ces moments-là. En cas de plantage du jeu, les modifications de la session sont perdues. L'addon ne déclenche jamais de `/reload` lui-même.
 
@@ -206,10 +208,10 @@ vert (OK) ou en rouge (ÉCHEC).
 - [ ] Le dossier est bien `Interface\AddOns\ForeverCompanion\ForeverCompanion.toc`.
 - [ ] L'addon apparaît dans la liste AddOns de l'écran des personnages et est coché.
 - [ ] Connexion sans message d'erreur Lua (activez au besoin l'affichage des erreurs : `/console scriptErrors 1`).
-- [ ] `/fcompanion help` affiche l'aide.
-- [ ] `/fcompanion` affiche « Export effectué (X objets distincts, Y quêtes) ». Vérifiez X et Y à l'œil.
-- [ ] Engagez un combat puis tapez `/fcompanion` : message « l'export sera fait à la fin du combat ».
-- [ ] Ouvrez la fenêtre Alchimie, refermez-la, puis `/fcompanion status` : « Recettes enregistrées pour 1 métier(s) ».
+- [ ] `/fc help` affiche l'aide.
+- [ ] `/fc` affiche « Export effectué (X objets distincts, Y quêtes) ». Vérifiez X et Y à l'œil.
+- [ ] Engagez un combat puis tapez `/fc` : message « l'export sera fait à la fin du combat ».
+- [ ] Ouvrez la fenêtre Alchimie, refermez-la, puis `/fc status` : « Recettes enregistrées pour 1 métier(s) ».
 - [ ] Ramassez quelques herbes, changez une pièce d'équipement, acceptez une quête : aucune erreur, aucun ralentissement.
 - [ ] Tapez `/reload` (ou déconnectez-vous).
 
@@ -258,7 +260,7 @@ Je me suis basé sur l'API Classic Era (1.15.x) et sur les notes publiques du pa
 | 6 | Forever ajoute-t-il des **spécialisations** (Classic+) ? | Non : la « spécialisation » est l'arbre le plus rempli | `/dump C_SpecializationInfo`, `/dump GetSpecialization` |
 | 7 | Compétences : `GetNumSkillLines` / `GetSkillLineInfo` | `name, isHeader, isExpanded, rank, temp, modifier, maxRank` | `/dump GetSkillLineInfo(1)` |
 | 8 | Nom des en-têtes de métiers en français | `TRADE_SKILLS` / `SECONDARY_SKILLS` (globales), sinon « Métiers » / « Compétences secondaires » | `/dump TRADE_SKILLS, SECONDARY_SKILLS` |
-| 9 | En-têtes repliés (Compétences, Journal de quêtes) | Les lignes d'un en-tête replié ne sont **pas** exportées (l'addon ne modifie pas votre interface) | Dépliez tout avant `/fcompanion` |
+| 9 | En-têtes repliés (Compétences, Journal de quêtes) | Les lignes d'un en-tête replié ne sont **pas** exportées (l'addon ne modifie pas votre interface) | Dépliez tout avant `/fc` |
 | 10 | Quêtes : `GetQuestLogTitle(i)` | `title, level, suggestedGroup, isHeader, isCollapsed, isComplete, frequency, questID` ; repli sur `C_QuestLog.GetInfo` | `/dump GetQuestLogTitle(1)` |
 | 11 | Objectifs : `GetQuestLogLeaderBoard(j, i)` | `text, type, finished` | `/dump GetQuestLogLeaderBoard(1, 2)` |
 | 12 | Recettes : `GetTradeSkillLine`, `GetTradeSkillInfo`, `GetTradeSkillItemLink` | API Classic, fenêtre ouverte uniquement | Fenêtre Alchimie ouverte : `/dump GetTradeSkillInfo(2)` |
@@ -269,7 +271,7 @@ Je me suis basé sur l'API Classic Era (1.15.x) et sur les notes publiques du pa
 | 17 | `## AllowLoadGameType: forever` dans le `.toc` | Laissé en commentaire | À activer si vous voulez réserver l'addon à Forever |
 | 18 | Format numérique du fichier (`inf`, `nan`) | Rare, géré approximativement par le parseur | Seulement si un chargement échoue |
 
-Astuce : si une donnée manque, `/fcompanion status` affiche la dernière erreur interne capturée.
+Astuce : si une donnée manque, `/fc status` affiche la dernière erreur interne capturée.
 
 ## 9. Publier sur GitHub
 

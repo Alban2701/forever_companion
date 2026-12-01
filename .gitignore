@@ -13,3 +13,6 @@ SavedVariables/
 *.lua.bak
 /ForeverCompanion.lua
 .secrets
+
+# Python
+__pycache__/

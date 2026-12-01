@@ -19,7 +19,8 @@
   Structure de ForeverCompanionDB (formatVersion = 1) :
   ForeverCompanionDB = {
     formatVersion = 1,
-    addonVersion  = "0.1.0",
+    addonVersion  = "0.2.0",
+    pairCode = "K7QM-3XZD-P9HW",           -- code de jumelage (voir plus bas)
     characters = {
       ["Nom-Royaume"] = {
         exportedAt = 1764495198,            -- horodatage Unix (secondes)
@@ -42,7 +43,7 @@ local C = ns.Collectors
 local api, safe = ns.api, ns.safe
 
 local FORMAT_VERSION = 1
-local ADDON_VERSION = "0.1.0"
+local ADDON_VERSION = "0.2.0"
 local THROTTLE_SECONDS = 5 -- délai minimal entre deux exports automatiques
 
 local PREFIX = "|cff9ad94a[Forever Companion]|r "
@@ -61,6 +62,36 @@ local function charKey()
   return name .. "-" .. realm
 end
 
+---------------------------------------------------------------------------
+-- Code de jumelage
+-- Un addon ne peut pas parler à Internet. C'est le petit programme du PC
+-- (tools/sync) qui lit ForeverCompanion.lua et l'envoie au relais. Pour
+-- savoir à qui appartient le fichier, il utilise ce code, rangé dans le
+-- fichier lui-même : rien à copier côté PC. Sur le téléphone, on tape le
+-- même code (affiché par /fc) et l'appli retrouve les données.
+-- 12 caractères parmi 31 (sans 0/O ni 1/I/L, faciles à confondre) :
+-- environ 10^18 combinaisons, impossible à deviner.
+---------------------------------------------------------------------------
+
+local CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+local function newPairCode()
+  local parts = {}
+  for g = 1, 3 do
+    local chunk = ""
+    for _ = 1, 4 do
+      local i = math.random(1, #CODE_ALPHABET)
+      chunk = chunk .. CODE_ALPHABET:sub(i, i)
+    end
+    parts[g] = chunk
+  end
+  return table.concat(parts, "-")
+end
+
+local function validPairCode(code)
+  return type(code) == "string" and code:match("^%w%w%w%w%-%w%w%w%w%-%w%w%w%w$") ~= nil
+end
+
 local function initDB()
   if type(ForeverCompanionDB) ~= "table" then ForeverCompanionDB = {} end
   local db = ForeverCompanionDB
@@ -68,6 +99,10 @@ local function initDB()
   db.formatVersion = FORMAT_VERSION
   db.addonVersion = ADDON_VERSION
   if type(db.characters) ~= "table" then db.characters = {} end
+  if not validPairCode(db.pairCode) then
+    db.pairCode = newPairCode()
+    ns.newPairCode = true -- premier lancement : on l'annoncera dans le chat
+  end
   return db
 end
 
@@ -223,8 +258,13 @@ frame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == ADDON_NAME then initDB() end
   elseif event == "PLAYER_LOGIN" then
-    initDB()
+    local db = initDB()
     scheduleExport()
+    if ns.newPairCode then
+      ns.newPairCode = false
+      say("Code de jumelage : |cffffd100" .. db.pairCode .. "|r")
+      say("Tapez /reload une fois, puis entrez ce code dans l'appli (Réglages, Addon WoW). /fc pour le revoir.")
+    end
   elseif event == "PLAYER_LOGOUT" then
     -- Dernier export, synchrone : les timers ne tourneront plus après.
     -- C'est juste après cet événement que le jeu écrit le fichier.
@@ -239,7 +279,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
 end)
 
 ---------------------------------------------------------------------------
--- Commande /fcompanion
+-- Commandes /fc et /fcompanion
 ---------------------------------------------------------------------------
 
 local function countKeys(t)
@@ -248,12 +288,32 @@ local function countKeys(t)
   return n
 end
 
-SLASH_FCOMPANION1 = "/fcompanion"
+local function showPairCode()
+  local db = initDB()
+  say("Code de jumelage : |cffffd100" .. db.pairCode .. "|r")
+  say("Sur le téléphone : Réglages, Addon WoW, entrez ce code. Le programme du PC l'utilise tout seul.")
+end
+
+SLASH_FCOMPANION1 = "/fc"
+SLASH_FCOMPANION2 = "/fcompanion"
 SlashCmdList["FCOMPANION"] = function(msg)
   msg = (msg or ""):lower():match("^%s*(.-)%s*$")
   if msg == "help" or msg == "aide" then
-    say("/fcompanion : exporte maintenant les données du personnage.")
-    say("/fcompanion status : affiche l'état de la base.")
+    say("/fc : exporte maintenant et affiche le code de jumelage.")
+    say("/fc code : affiche seulement le code de jumelage.")
+    say("/fc nouveau-code : remplace le code (l'ancien ne marchera plus).")
+    say("/fc status : affiche l'état de la base.")
+    return
+  end
+  if msg == "code" then
+    showPairCode()
+    return
+  end
+  if msg == "nouveau-code" or msg == "nouveau code" then
+    local db = initDB()
+    db.pairCode = newPairCode()
+    showPairCode()
+    say("Tapez /reload pour que le PC prenne le nouveau code, puis entrez-le sur le téléphone.")
     return
   end
   if msg == "status" then
@@ -279,4 +339,5 @@ SlashCmdList["FCOMPANION"] = function(msg)
   else
     say("Export impossible pour le moment (personnage pas encore chargé ?).")
   end
+  showPairCode()
 end

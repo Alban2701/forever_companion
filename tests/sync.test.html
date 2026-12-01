@@ -141,7 +141,7 @@
     test("lien de configuration : aller-retour avec accents, plusieurs persos et jeton", () => {
       const link = S.buildSetupLink("https://alban2701.github.io/forever_companion/", { relayUrl: "https://r.example", characters: ["Brêle Étendard", "Zoé"], token: "a&b=c" });
       assert(link.startsWith("https://alban2701.github.io/forever_companion/#fc-setup?"), link);
-      assertEqual(S.parseSetupLink(link), { relayUrl: "https://r.example", characters: ["Brêle Étendard", "Zoé"], token: "a&b=c" });
+      assertEqual(S.parseSetupLink(link), { relayUrl: "https://r.example", characters: ["Brêle Étendard", "Zoé"], token: "a&b=c", pairCode: "" });
       assertEqual(S.parseSetupLink(new URL(link).hash), S.parseSetupLink(link));
     });
 
@@ -161,6 +161,47 @@
       assertEqual(S.parseSetupLink("https://x.example/#reputations"), null);
     });
 
+    test("code de jumelage : mis en forme, tolère minuscules et espaces", () => {
+      assertEqual(S.formatPairCode("k7qm 3xzd p9hw"), "K7QM-3XZD-P9HW");
+      assertEqual(S.formatPairCode("K7QM3XZDP9HW"), "K7QM-3XZD-P9HW");
+      assertEqual(S.formatPairCode("K7QM-3XZD"), null);
+      assertEqual(S.formatPairCode(""), null);
+      assert(S.hasAddonLink({ pairCode: "K7QM-3XZD-P9HW" }));
+      assert(!S.hasAddonLink({ pairCode: "", token: "" }));
+    });
+
+    test("lien de configuration : code de jumelage seulement si on l'inclut", () => {
+      const settings = { relayUrl: "https://r.example", characters: ["Brêle"], pairCode: "K7QM-3XZD-P9HW" };
+      assertEqual(S.parseSetupLink(S.buildSetupLink("https://x.example/", settings)).pairCode, "K7QM-3XZD-P9HW");
+      const without = S.buildSetupLink("https://x.example/", settings, { withToken: false });
+      assert(!without.includes("K7QM"), without);
+      // Lien affiché par le programme du PC : relais + code, sans perso.
+      assertEqual(S.parseSetupLink("https://x.example/#fc-setup?relay=https%3A%2F%2Fr.example&pair=k7qm-3xzd-p9hw").pairCode, "K7QM-3XZD-P9HW");
+    });
+
+    test("fichier de l'addon : demandé avec le code de jumelage (en-tête X-Pair-Code)", async () => {
+      const realFetch = window.fetch;
+      const seen = [];
+      window.fetch = async (url, init) => {
+        seen.push({ url: String(url), headers: init.headers });
+        return new Response("ForeverCompanionDB = {}", { headers: { "X-Uploaded-At": "123" } });
+      };
+      try {
+        const r = await S.syncAll({ relayUrl: "https://r.example", pairCode: "K7QM-3XZD-P9HW", characters: [] });
+        assertEqual(seen.map((x) => x.url), ["https://r.example/api/pair"]);
+        assertEqual(seen[0].headers["X-Pair-Code"], "K7QM-3XZD-P9HW");
+        assertEqual(seen[0].headers.Authorization, undefined);
+        assertEqual(r.addon.uploadedAt, 123);
+        // Sans code ni jeton : le fichier n'est pas demandé.
+        seen.length = 0;
+        const none = await S.syncAll({ relayUrl: "https://r.example", characters: [] });
+        assertEqual(seen.length, 0);
+        assert(none.addonSkipped);
+      } finally {
+        window.fetch = realFetch;
+      }
+    });
+
     test("configuré avec jeton, ou avec au moins un personnage", () => {
       assert(S.isConfigured({ relayUrl: "https://r", token: "t", characters: [] }));
       assert(S.isConfigured({ relayUrl: "https://r", characters: ["Brêle"] }));
@@ -172,7 +213,7 @@
       const before = localStorage.getItem("foreverCompanion:settings");
       try {
         const s = S.saveSettings({ relayUrl: " r.example// ", characters: [" Brêle  Étendard ", "brêle étendard", "Zoé"], token: " t " });
-        assertEqual(s, { relayUrl: "https://r.example", token: "t", characters: ["Brêle Étendard", "Zoé"], auto: true });
+        assertEqual(s, { relayUrl: "https://r.example", token: "t", pairCode: "", characters: ["Brêle Étendard", "Zoé"], auto: true });
         assert(S.isConfigured(S.loadSettings()));
         // Réglages enregistrés par l'ancienne version : un seul champ "character".
         localStorage.setItem("foreverCompanion:settings", JSON.stringify({ relayUrl: "https://r", character: "Brêle", token: "" }));

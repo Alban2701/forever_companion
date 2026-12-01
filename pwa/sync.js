@@ -57,9 +57,9 @@
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
       const characters = cleanNames(Array.isArray(s.characters) ? s.characters : [s.character]);
-      return { relayUrl: s.relayUrl || defaultRelayUrl(), token: s.token ?? "", characters, auto: s.auto !== false };
+      return { relayUrl: s.relayUrl || defaultRelayUrl(), token: s.token ?? "", pairCode: formatPairCode(s.pairCode) ?? "", characters, auto: s.auto !== false };
     } catch {
-      return { relayUrl: defaultRelayUrl(), token: "", characters: [], auto: true };
+      return { relayUrl: defaultRelayUrl(), token: "", pairCode: "", characters: [], auto: true };
     }
   }
 
@@ -70,12 +70,27 @@
       // Le relais par défaut n'est pas enregistré (voir defaultRelayUrl).
       relayUrl: relayUrl === defaultRelayUrl() ? "" : relayUrl,
       token: String(s.token ?? "").trim(),
+      pairCode: formatPairCode(s.pairCode) ?? "",
       characters: cleanNames(s.characters ?? (s.character ? [s.character] : [])),
       auto: s.auto !== false,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
     return { ...clean, relayUrl: clean.relayUrl || defaultRelayUrl() };
   }
+
+  /*
+    Code de jumelage (affiché par /fc en jeu) : 12 lettres et chiffres.
+    On accepte les minuscules, les espaces ou l'absence de tirets, et on
+    le range toujours sous la forme "K7QM-3XZD-P9HW". null s'il n'a pas
+    12 caractères.
+  */
+  function formatPairCode(text) {
+    const code = String(text ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return code.length === 12 ? code.match(/.{4}/g).join("-") : null;
+  }
+
+  // Vrai si cet appareil peut récupérer le fichier de l'addon (sacs, or...).
+  const hasAddonLink = (s) => Boolean(s.pairCode || s.token);
 
   /*
     Adresse du relais tapée à la main : on tolère l'oubli de "https://"
@@ -111,6 +126,7 @@
     const params = new URLSearchParams({ relay: settings.relayUrl });
     for (const name of settings.characters ?? []) params.append("character", name);
     if (withToken && settings.token) params.set("token", settings.token);
+    if (withToken && settings.pairCode) params.set("pair", settings.pairCode);
     url.hash = SETUP_PREFIX.slice(1) + params.toString();
     return url.href;
   }
@@ -125,7 +141,10 @@
     // Sécurité : uniquement une adresse https (ou localhost pour les essais).
     if (!/^https:\/\/[^\s/]+/.test(relayUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(relayUrl)) return null;
     // getAll : le paramètre "character" peut apparaître plusieurs fois (un par personnage).
-    return { relayUrl, characters: cleanNames(params.getAll("character")), token: (params.get("token") ?? "").trim() };
+    return {
+      relayUrl, characters: cleanNames(params.getAll("character")), token: (params.get("token") ?? "").trim(),
+      pairCode: formatPairCode(params.get("pair")) ?? "",
+    };
   }
 
   // Même règle que le relais : "Brêle Étendard" -> "brêle-étendard".
@@ -256,13 +275,13 @@
     maximal (sinon, sur un mauvais réseau, la requête pourrait attendre
     plusieurs minutes).
   */
-  async function relayFetch(settings, path) {
+  async function relayFetch(settings, path, extraHeaders = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
       const response = await fetch(settings.relayUrl + path, {
         // Sans jeton, on n'envoie pas d'en-tête Authorization (lecture seule).
-        headers: settings.token ? { Authorization: `Bearer ${settings.token}` } : {},
+        headers: { ...(settings.token ? { Authorization: `Bearer ${settings.token}` } : {}), ...extraHeaders },
         signal: controller.signal,
         cache: "no-store",
       });
@@ -306,8 +325,14 @@
     }
   }
 
+  /*
+    Fichier de l'addon : avec le code de jumelage (route /api/pair), sinon
+    avec l'ancien code d'accès du propriétaire du relais (route /api/addon).
+  */
   async function fetchAddon(settings) {
-    const response = await relayFetch(settings, "/api/addon");
+    const response = settings.pairCode
+      ? await relayFetch(settings, "/api/pair", { "X-Pair-Code": settings.pairCode })
+      : await relayFetch(settings, "/api/addon");
     const uploadedAt = Number(response.headers.get("X-Uploaded-At")) || null;
     return { text: await response.text(), uploadedAt };
   }
@@ -350,9 +375,9 @@
     "names" permet de ne mettre à jour que certains personnages.
   */
   async function syncAll(settings, { fresh = false, names = settings.characters, withAddon = true } = {}) {
-    const wantAddon = withAddon && Boolean(settings.token);
+    const wantAddon = withAddon && hasAddonLink(settings);
     const [addon, ...apis] = await Promise.allSettled([
-      // Sans jeton, le fichier de l'addon (sacs, or) n'est pas accessible : on ne le demande pas.
+      // Sans code de jumelage ni jeton, le fichier de l'addon (sacs, or) n'est pas accessible : on ne le demande pas.
       wantAddon ? fetchAddon(settings) : Promise.resolve(null),
       ...names.map((n) => fetchCharacter(settings, n, { fresh })),
     ]);
@@ -482,7 +507,7 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames, matchNames,
+    loadSettings, saveSettings, isConfigured, defaultRelayUrl, formatPairCode, hasAddonLink, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames, matchNames,
     buildSetupLink, parseSetupLink, explainError,
     checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchGuild, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,
