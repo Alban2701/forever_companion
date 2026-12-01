@@ -1185,8 +1185,9 @@ async function checkConnection(settings, out) {
     const lines = [line("ok", "Relais joignable")];
     lines.push(h.battlenet ? line("ok", "Clé Battle.net présente sur le relais")
       : line("bad", "Clé Battle.net absente : ajoutez BNET_CLIENT_ID et BNET_CLIENT_SECRET sur Cloudflare"));
-    if (h.authenticated) lines.push(line("ok", "Code d'accès accepté : sacs, or et tous les persos"));
-    else lines.push(line("info", "Sans code d'accès : infos Battle.net des persos autorisés par le relais seulement"));
+    if (h.publicRead) lines.push(line("ok", "Relais public : tous les persos sont consultables"));
+    if (h.authenticated) lines.push(line("ok", "Code d'accès du PC accepté : sacs et or envoyés par le PC"));
+    else if (settings.token) lines.push(line("bad", "Code d'accès du PC refusé"));
     if (h.authenticated && !h.kv) lines.push(line("info", "Stockage KV absent sur le relais : pas de fichier de l'addon"));
     out.replaceChildren(...lines);
     return Boolean(h.battlenet);
@@ -1228,7 +1229,7 @@ function renderWizardChars() {
     wizard.characters = wizard.characters.filter((x) => x !== n);
     renderWizardChars();
   });
-  $("welcome-done").disabled = !(wizard.characters.length || wizard.token);
+  $("welcome-done").disabled = !wizard.characters.length;
   if (!wizard.picker) {
     wizard.picker = characterPicker({
       getSettings: () => ({ relayUrl: wizard.relayUrl, token: wizard.token, characters: wizard.characters }),
@@ -1257,9 +1258,30 @@ function applySettings(settings, apis = {}) {
 }
 
 function setupWelcome() {
+  /*
+    Avec un relais par défaut (config.js), comme une appli publique : un
+    seul choix principal, « Voir mes personnages », qui mène droit au nom
+    du perso. Le réglage d'un autre relais reste possible.
+  */
+  const defaultRelay = Sync.defaultRelayUrl();
+  $("choice-public").hidden = !defaultRelay;
+  if (defaultRelay) {
+    $("choice-relay").querySelector("strong").textContent = "J'utilise mon propre relais";
+    $("choice-relay").querySelector("span").textContent = "Pour les utilisateurs avancés qui ont déployé leur relais Cloudflare.";
+  }
   $("welcome").addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
-    if (go) showStep(go.dataset.go);
+    if (!go) return;
+    // « Voir mes personnages » : relais par défaut, pas d'étape 1.
+    if (go.id === "choice-public") {
+      wizard.relayUrl = defaultRelay;
+      wizard.token = "";
+    }
+    // « Retour » depuis les persos : vers l'accueil, ou vers l'étape du relais.
+    if (go.id === "choice-public") $("chars-back").dataset.go = "start";
+    if (go.id === "choice-relay") $("chars-back").dataset.go = "relay";
+    $("chars-step-count").hidden = go.id === "choice-public" || (go.dataset.go === "chars" && wizard.relayUrl === defaultRelay);
+    showStep(go.dataset.go);
   });
 
   $("welcome-link-ok").addEventListener("click", () => {
@@ -1275,7 +1297,7 @@ function setupWelcome() {
 
   $("welcome-relay-ok").addEventListener("click", async () => {
     wizard.relayUrl = Sync.normalizeRelayUrl($("welcome-relay").value);
-    wizard.token = $("welcome-token").value.trim();
+    wizard.token = "";
     $("welcome-relay").value = wizard.relayUrl;
     const btn = $("welcome-relay-ok");
     btn.disabled = true;
@@ -1310,7 +1332,7 @@ const draft = { characters: [], apis: {}, picker: null };
 function formSettings() {
   const form = $("settings-form");
   return {
-    relayUrl: Sync.normalizeRelayUrl(form.relayUrl.value),
+    relayUrl: Sync.normalizeRelayUrl(form.relayUrl.value) || Sync.defaultRelayUrl(),
     token: form.token.value.trim(),
     characters: draft.characters,
     auto: form.auto.checked,
@@ -1327,7 +1349,11 @@ function renderDraftChars() {
 function openSettings() {
   const s = Sync.loadSettings();
   const form = $("settings-form");
-  form.relayUrl.value = s.relayUrl;
+  // Le relais par défaut n'est pas affiché : le champ vide veut dire « celui de l'appli ».
+  form.relayUrl.value = s.relayUrl === Sync.defaultRelayUrl() ? "" : s.relayUrl;
+  $("relay-default-hint").hidden = !Sync.defaultRelayUrl();
+  // Sans relais par défaut, ou avec un code d'accès, les réglages avancés sont utiles : on les ouvre.
+  $("advanced").open = !Sync.defaultRelayUrl() || Boolean(s.token) || !s.relayUrl;
   form.token.value = s.token;
   form.token.type = "password";
   form.querySelector("[data-reveal]").textContent = "Afficher";
@@ -1466,8 +1492,8 @@ function drawShare() {
   $("share-link").value = link;
   $("share-copy").textContent = "Copier le lien";
   $("share-token-note").textContent = withToken
-    ? "Ce code contient votre code d'accès : ne le montrez qu'à vos propres appareils."
-    : "Sans code d'accès, l'autre appareil ne verra que les infos Battle.net des persos autorisés par le relais : vous pouvez le partager avec un ami.";
+    ? "Ce code contient votre code d'accès du PC : ne le montrez qu'à vos propres appareils."
+    : "Ce code ne contient que l'adresse du relais et vos persos : vous pouvez le partager avec un ami.";
 }
 
 function openShare() {
@@ -1477,7 +1503,7 @@ function openShare() {
     return;
   }
   $("share-token-row").hidden = !shareSettings.token;
-  $("share-with-token").checked = true;
+  $("share-with-token").checked = false;
   $("share-local").hidden = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   drawShare();
   $("share-dialog").showModal();

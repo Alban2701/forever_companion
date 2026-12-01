@@ -21,6 +21,12 @@
   // qu'on range dans window.ForeverSync est visible depuis app.js.
 
   const SETTINGS_KEY = "foreverCompanion:settings";
+  /*
+    Relais par défaut (pwa/config.js) : utilisé quand l'utilisateur n'en a
+    pas indiqué d'autre. On ne l'enregistre pas dans les réglages : si
+    l'adresse change dans config.js, tout le monde suit automatiquement.
+  */
+  const defaultRelayUrl = () => normalizeRelayUrl(window.FOREVER_CONFIG?.defaultRelayUrl ?? "");
   // Un écart de moins d'une minute entre les deux sources est considéré
   // comme "la même session" : l'addon, plus détaillé, est alors préféré.
   const SAME_SESSION_SECONDS = 60;
@@ -51,22 +57,24 @@
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
       const characters = cleanNames(Array.isArray(s.characters) ? s.characters : [s.character]);
-      return { relayUrl: s.relayUrl ?? "", token: s.token ?? "", characters, auto: s.auto !== false };
+      return { relayUrl: s.relayUrl || defaultRelayUrl(), token: s.token ?? "", characters, auto: s.auto !== false };
     } catch {
-      return { relayUrl: "", token: "", characters: [], auto: true };
+      return { relayUrl: defaultRelayUrl(), token: "", characters: [], auto: true };
     }
   }
 
   function saveSettings(s) {
+    // On retire les "/" finaux : "https://x.dev/" devient "https://x.dev".
+    const relayUrl = normalizeRelayUrl(s.relayUrl);
     const clean = {
-      // On retire les "/" finaux : "https://x.dev/" devient "https://x.dev".
-      relayUrl: normalizeRelayUrl(s.relayUrl),
+      // Le relais par défaut n'est pas enregistré (voir defaultRelayUrl).
+      relayUrl: relayUrl === defaultRelayUrl() ? "" : relayUrl,
       token: String(s.token ?? "").trim(),
       characters: cleanNames(s.characters ?? (s.character ? [s.character] : [])),
       auto: s.auto !== false,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
-    return clean;
+    return { ...clean, relayUrl: clean.relayUrl || defaultRelayUrl() };
   }
 
   /*
@@ -183,12 +191,10 @@
   function explainError(err, { hasToken = false } = {}) {
     if (err?.status === 401) {
       return hasToken
-        ? "Code d'accès refusé par le relais. Vérifiez-le dans les réglages (il doit être identique à SYNC_TOKEN sur Cloudflare)."
-        : "Ce relais demande un code d'accès. Ajoutez-le dans les réglages, ou demandez à la personne qui gère le relais d'activer la lecture sans code (PUBLIC_READ).";
+        ? "Code d'accès du PC refusé par le relais. Vérifiez-le dans Réglages, Réglages avancés (il doit être identique à SYNC_TOKEN sur Cloudflare)."
+        : "Ce relais est privé : il demande le code d'accès (Réglages, Réglages avancés).";
     }
-    if (err?.status === 403) {
-      return "Ce personnage n'est pas consultable sans code d'accès. Ajoutez le code d'accès, ou faites ajouter le nom à ALLOWED_CHARACTERS sur le relais.";
-    }
+    if (err?.status === 429) return err.message; // trop de demandes : le relais dit quand réessayer
     return err?.message ?? String(err);
   }
 
@@ -408,7 +414,7 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, normalizeRelayUrl, characterSlug, foldName, suggestNames,
+    loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, foldName, suggestNames,
     buildSetupLink, parseSetupLink, explainError,
     checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,

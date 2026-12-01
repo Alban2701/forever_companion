@@ -114,17 +114,28 @@ Toujours dans **Settings** du Worker, section **Variables and Secrets**, bouton 
 | `BNET_CLIENT_SECRET` | **Secret** | le Client Secret Battle.net |
 | `SYNC_TOKEN` | **Secret** | le jeton de l'étape 2 |
 | `ALLOWED_ORIGINS` | Text | l'adresse de votre PWA, **sans chemin ni `/` final**, ex. `https://alban2701.github.io`. Plusieurs adresses : séparez-les par des virgules (ajoutez `http://localhost:8000` pour vos essais sur PC). |
-| `ALLOWED_CHARACTERS` | Text | facultatif : `Brêle Étendard`, les noms lisibles **sans jeton** avec `PUBLIC_READ` (avec le jeton, tous les personnages restent lisibles) |
-| `PUBLIC_READ` | Text | facultatif : `true` pour lire Battle.net **sans jeton** (voir ci-dessous) |
+| `ALLOWED_CHARACTERS` | Text | facultatif : noms proposés dans l'appli (ex. `Brêle Étendard`), séparés par des virgules. Ne limite plus rien. |
+| `PRIVATE` | Text | facultatif : `true` pour un relais privé où toute lecture exige le jeton |
+| `RATE_LIMIT_PER_MINUTE` | Text | facultatif (`60`) : requêtes par minute et par adresse IP, sans jeton |
+| `BNET_LIMIT_PER_10_MIN` | Text | facultatif (`20`) : appels réels à Battle.net (hors cache) par IP et par 10 min, sans jeton |
 
-**Lecture sans jeton (`PUBLIC_READ`)**. Les données Battle.net d'un
-personnage sont publiques de toute façon (comme sur l'Armurerie). Avec
-`PUBLIC_READ` = `true`, le relais les sert sans jeton, mais uniquement
-pour les noms de `ALLOWED_CHARACTERS` (obligatoire, sinon l'option est
-ignorée) et toujours via le cache de 10 minutes : personne ne peut user
-votre clé Battle.net. Le fichier de l'addon (sacs, or) et l'envoi depuis
-le PC exigent toujours le jeton. Pratique si vous n'utilisez que l'API :
-sur le téléphone, il suffit alors de l'adresse du relais et du nom.
+**Mode public (par défaut)**. Comme une appli publique, n'importe qui
+peut consulter n'importe quel personnage avec l'appli, sans code d'accès :
+les données Battle.net d'un personnage sont publiques de toute façon
+(comme sur l'Armurerie). Votre clé Battle.net est protégée des abus :
+
+- chaque réponse est gardée 10 minutes en cache (Cache API de Cloudflare,
+  gratuite et sans limite d'écriture) : 100 visites d'un même perso = un
+  seul appel à Battle.net ;
+- sans jeton, `?fresh=1` n'est suivi que si la copie a plus de 2 minutes ;
+- chaque adresse IP est limitée (voir les deux variables ci-dessus) ; au
+  delà, le relais répond « Trop de demandes, réessayez dans X min ».
+
+Le **jeton** (`SYNC_TOKEN`) ne sert plus qu'au fichier de l'addon (sacs,
+or), envoyé par le script PC : lui reste privé. Dans l'appli, il est
+rangé dans **Réglages avancés**, sous le nom « Code d'accès du PC ».
+La variable `PUBLIC_READ` ne sert plus (vous pouvez la
+supprimer).
 
 Variables facultatives (valeurs par défaut entre parenthèses) :
 `BNET_REGION` (`eu`), `BNET_NAMESPACE` (`profile-forever-eu`),
@@ -214,16 +225,23 @@ figurer dans `ALLOWED_ORIGINS` (`https://alban2701.github.io`).
 
 > Le **secret Battle.net** ne se saisit jamais dans la PWA, ni sur PC ni
 > sur téléphone : il reste uniquement dans Cloudflare. La PWA ne connaît
-> que l'adresse du relais, le nom du personnage et, si vous l'utilisez,
-> le jeton de synchro.
+> que l'adresse du relais, le nom du personnage et, seulement si vous
+> utilisez le script PC, le jeton de synchro.
 
-**Premier lancement** : l'appli affiche un accueil guidé avec trois choix.
+**Relais par défaut (`pwa/config.js`)**. Inscrivez l'adresse de votre
+relais dans `defaultRelayUrl`, puis publiez. Un nouvel utilisateur n'a
+alors plus rien à régler : il touche **« Voir mes personnages »**, tape le
+nom de son perso, et c'est tout.
+
+**Premier lancement** : l'appli affiche un accueil guidé. Avec un relais
+par défaut, le premier choix est **« Voir mes personnages »** (directement
+le nom du perso). Les autres choix :
 
 - **« On m'a donné un lien ou un QR code »** : collez le lien, c'est tout.
-- **« Je règle moi-même »** : étape 1, l'adresse du relais (`https://` peut
-  être omis) et le code d'accès (`SYNC_TOKEN`, facultatif avec
-  `PUBLIC_READ`). « Vérifier et continuer » affiche le résultat ligne par
-  ligne (relais joignable, clé Battle.net présente, code accepté ou non).
+- **« Je règle moi-même »** (ou « J'utilise mon propre relais ») : étape 1,
+  l'adresse du relais (`https://` peut être omis). « Vérifier et
+  continuer » affiche le résultat ligne par ligne (relais joignable, clé
+  Battle.net présente, relais public).
   Étape 2, les personnages : touchez un nom proposé (« Persos connus ») ou
   tapez-le. Chaque nom est vérifié auprès de Battle.net avant d'être
   ajouté, et c'est le nom exact renvoyé par Battle.net (avec ses accents)
@@ -252,9 +270,9 @@ ouverture d'un fichier de l'addon, et effacement des données.
 2. Scannez le QR code avec l'appareil photo du téléphone et ouvrez le lien.
 3. Confirmez « Régler l'appli avec le relais ... ? ». C'est tout.
 
-Décochez **Inclure le code d'accès** pour partager l'appli avec un ami :
-il ne verra que les infos Battle.net des persos autorisés
-(`ALLOWED_CHARACTERS`), jamais vos sacs ni votre or.
+Par défaut, le QR code ne contient pas le code d'accès du PC : vous
+pouvez le partager avec un ami. Cochez **Inclure le code d'accès du PC**
+uniquement pour vos propres appareils (sacs et or).
 
 Le lien contient les réglages après le `#` de l'adresse : cette partie
 n'est jamais envoyée à GitHub, et la PWA l'efface de l'adresse dès
@@ -288,7 +306,8 @@ perdez le téléphone, ou si quelqu'un a vu le QR code, changez
 | `relais injoignable (... origine non autorisée)` | adresse du relais fausse, hors ligne, ou adresse de la PWA absente de `ALLOWED_ORIGINS` | vérifiez l'adresse ; `ALLOWED_ORIGINS` = `https://xxx.github.io` sans chemin |
 | `Battle.net refuse la clé` | Client ID ou Secret faux | recopiez-les dans les secrets du Worker |
 | `Personnage « ... » introuvable` | nom mal écrit, personnage sous le niveau 10, ou créé il y a moins de 40 min | vérifiez l'orthographe exacte avec les accents |
-| `pas consultable sans code d'accès` | lecture sans jeton d'un nom absent de la liste | ajoutez-le à `ALLOWED_CHARACTERS`, ou indiquez le jeton dans les réglages |
+| `Trop de demandes depuis votre connexion` | limite par IP atteinte | attendre ; ajustez `RATE_LIMIT_PER_MINUTE` ou `BNET_LIMIT_PER_10_MIN` si besoin |
+| `Ce relais est privé` | `PRIVATE` vaut `true` | indiquez le code d'accès dans les réglages avancés, ou retirez `PRIVATE` |
 | `Aucun fichier reçu du PC` | le script PC n'a encore rien envoyé | `python3 tools/sync/push_savedvariables.py --once` |
 | `Liaison KV ADDON_KV manquante` | étape 4.2 incomplète | nom de variable exactement `ADDON_KV` |
 | Inventaire vide, « c'est normal » | pas de script PC (ou pas de WoW sur le PC) | normal : seules les infos Battle.net arrivent |
@@ -311,13 +330,13 @@ onglet **Logs** (activez *Workers Logs*).
 
 ## 9. Référence du relais
 
-Toutes les routes exigent `Authorization: Bearer <SYNC_TOKEN>`, sauf `/api/health`, `/api/character`, `/api/icons` et `/api/characters` quand `PUBLIC_READ` est actif.
+Les lectures (`/api/health`, `/api/character`, `/api/icons`, `/api/characters`) sont libres, avec cache et limite par IP. `/api/addon` exige toujours `Authorization: Bearer <SYNC_TOKEN>`. Avec `PRIVATE` = `true`, tout l'exige.
 
 | Route | Rôle |
 |---|---|
 | `GET /api/health` | indique si la clé Battle.net et KV sont configurés (jamais leur valeur) |
 | `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
-| `GET /api/characters` | noms de persos connus, pour aider la saisie : ceux de `ALLOWED_CHARACTERS` (seuls renvoyés sans jeton), ceux du fichier de l'addon et ceux déjà trouvés sur Battle.net (mémorisés dans KV) |
+| `GET /api/characters` | noms de persos connus, pour aider la saisie : ceux déjà trouvés sur Battle.net (mémorisés dans KV) et ceux de `ALLOWED_CHARACTERS` ; avec le jeton, aussi ceux du fichier de l'addon |
 | `GET /api/icons?ids=1,2,3` | icônes d'objets (API item-media, namespace `static-forever-eu`), 40 ID maximum, gardées 30 jours dans KV ; mêmes droits que `/api/character` |
 | `GET /api/addon` | dernier `ForeverCompanion.lua` reçu (en-tête `X-Uploaded-At`) |
 | `PUT /api/addon` | envoie un nouveau `ForeverCompanion.lua` (5 Mo maximum) |

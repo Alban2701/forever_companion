@@ -41,11 +41,16 @@
         <p>Retrouvez vos personnages de WoW Forever sur votre téléphone : équipement, métiers, quêtes, réputations, hauts faits.</p>
         <p class="muted">Comment voulez-vous commencer ?</p>
         <div class="choices">
+          <!-- Visible seulement si un relais par défaut est réglé dans config.js -->
+          <button id="choice-public" class="choice choice-main" type="button" data-go="chars" hidden>
+            <strong>Voir mes personnages</strong>
+            <span>Tapez simplement le nom de votre perso. Rien d'autre à régler.</span>
+          </button>
           <button class="choice" type="button" data-go="link">
             <strong>On m'a donné un lien ou un QR code</strong>
             <span>Le plus simple : tout est déjà réglé.</span>
           </button>
-          <button class="choice" type="button" data-go="relay">
+          <button id="choice-relay" class="choice" type="button" data-go="relay">
             <strong>Je règle moi-même</strong>
             <span>J'ai l'adresse d'un relais (le petit serveur qui interroge Battle.net).</span>
           </button>
@@ -80,14 +85,6 @@
           <input id="welcome-relay" type="url" inputmode="url" placeholder="forever-relay.votre-nom.workers.dev" autocomplete="off" spellcheck="false" autocapitalize="off">
           <small class="hint">Notée en créant le Worker Cloudflare (voir le guide docs/SYNC.md), ou donnée par la personne qui gère le relais.</small>
         </label>
-        <label class="field">
-          <span>Code d'accès <em>(facultatif)</em></span>
-          <span class="secret-row">
-            <input id="welcome-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
-            <button class="btn btn-ghost btn-small reveal" type="button" data-reveal="welcome-token">Afficher</button>
-          </span>
-          <small class="hint">C'est le SYNC_TOKEN du relais. Avec lui : sacs, or et n'importe quel personnage. Sans lui : seulement les infos Battle.net des persos autorisés par le relais.</small>
-        </label>
         <ul id="welcome-relay-status" class="checks" role="status"></ul>
         <div class="step-actions">
           <button class="btn btn-ghost" type="button" data-go="start">Retour</button>
@@ -96,13 +93,13 @@
       </div>
 
       <div data-step="chars" hidden>
-        <p class="step-count muted small">Étape 2 sur 2</p>
+        <p id="chars-step-count" class="step-count muted small">Étape 2 sur 2</p>
         <h2>Vos personnages</h2>
         <p class="muted small">Ajoutez un ou plusieurs personnages. Vous pourrez en ajouter d'autres plus tard avec le bouton « + » au-dessus de la fiche.</p>
         <ul id="welcome-chars" class="char-list"></ul>
         <div id="welcome-picker"></div>
         <div class="step-actions">
-          <button class="btn btn-ghost" type="button" data-go="relay">Retour</button>
+          <button id="chars-back" class="btn btn-ghost" type="button" data-go="relay">Retour</button>
           <button id="welcome-done" class="btn btn-primary" type="button" disabled>Terminer</button>
         </div>
       </div>
@@ -168,19 +165,29 @@
       </section>
 
       <section class="settings-section">
-        <h3>Connexion au relais</h3>
-        <p class="muted small">Le relais est un petit serveur Cloudflare qui interroge Battle.net pour vous. Le secret Battle.net y reste : il n'est jamais demandé ici.</p>
+        <h3>Options</h3>
+        <label class="field-inline">
+          <input name="auto" type="checkbox"> Mettre à jour automatiquement à l'ouverture de l'appli
+        </label>
+        <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
+      </section>
+
+      <!-- Réglages avancés : repliés quand un relais par défaut existe (config.js). -->
+      <details id="advanced" class="settings-section advanced">
+        <summary><h3>Réglages avancés</h3></summary>
+        <p class="muted small">Le relais est le petit serveur Cloudflare qui interroge Battle.net pour l'appli. Le secret Battle.net y reste : il n'est jamais demandé ici.</p>
         <label class="field">
           <span>Adresse du relais</span>
           <input name="relayUrl" type="url" inputmode="url" placeholder="forever-relay.votre-nom.workers.dev" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <small id="relay-default-hint" class="hint" hidden>Laissez vide pour utiliser le relais de l'appli.</small>
         </label>
         <label class="field">
-          <span>Code d'accès <em>(facultatif)</em></span>
+          <span>Code d'accès du PC <em>(seulement si vous avez le script PC)</em></span>
           <span class="secret-row">
             <input name="token" id="settings-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
             <button class="btn btn-ghost btn-small reveal" type="button" data-reveal="settings-token">Afficher</button>
           </span>
-          <small class="hint">Le SYNC_TOKEN du relais. Avec lui : sacs, or et n'importe quel perso. Sans lui : infos Battle.net des persos autorisés seulement. Il reste sur cet appareil.</small>
+          <small class="hint">Inutile pour voir vos persos. Ce code (le SYNC_TOKEN du relais) sert seulement à récupérer les sacs et l'or envoyés par le script de votre PC. Il reste sur cet appareil.</small>
         </label>
         <ul id="settings-test" class="checks" role="status"></ul>
         <button id="settings-test-btn" class="btn btn-ghost" type="button">Vérifier la connexion</button>
@@ -191,15 +198,7 @@
             <input name="setupLink" type="url" placeholder="https://…#fc-setup?…" autocomplete="off" spellcheck="false">
           </label>
         </details>
-      </section>
-
-      <section class="settings-section">
-        <h3>Options</h3>
-        <label class="field-inline">
-          <input name="auto" type="checkbox"> Mettre à jour automatiquement à l'ouverture de l'appli
-        </label>
-        <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
-      </section>
+      </details>
 
       <section class="settings-section">
         <h3>Fichier de l'addon</h3>
@@ -242,7 +241,7 @@
     <div id="share-qr" class="qr-box"></div>
     <p id="share-local" class="message error small" hidden>Cette page est ouverte en local : le lien pointe vers ce PC. Ouvrez plutôt l'appli publiée (GitHub Pages) pour générer le code.</p>
     <label id="share-token-row" class="field-inline">
-      <input id="share-with-token" type="checkbox" checked> Inclure le code d'accès
+      <input id="share-with-token" type="checkbox"> Inclure le code d'accès du PC (sacs et or)
     </label>
     <p id="share-token-note" class="muted small"></p>
     <label class="field">
@@ -256,6 +255,7 @@
   </dialog>
 
   <!-- Ordre important : le parseur et sync.js doivent être chargés avant app.js -->
+  <script src="config.js"></script>
   <script src="lua-parser.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="sync.js"></script>

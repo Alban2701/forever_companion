@@ -552,3 +552,13 @@ img.chip-avatar:not(.loaded) { visibility: hidden; }
 /* Barre collante des réglages : Annuler et Enregistrer côte à côte, même sur téléphone */
 .dialog-actions.sticky-actions { display: grid; grid-template-columns: 1fr 1fr; }
 .dialog-actions.sticky-actions .btn-primary { grid-column: auto; order: 0; }
+
+/* Choix principal de l'accueil (relais par défaut) */
+.choice-main { border-color: var(--gold-dark); background: linear-gradient(180deg, var(--bg-elev-2), var(--bg-elev)); }
+/* Réglages avancés repliables */
+.advanced > summary { list-style: none; }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary h3 { display: inline; }
+.advanced > summary h3::after { content: " ▸"; color: var(--muted); }
+.advanced[open] > summary h3::after { content: " ▾"; }
+.advanced { border-top: 0; }

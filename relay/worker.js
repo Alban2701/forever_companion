@@ -9,24 +9,37 @@
   qui pourrait la lire dans le code source. Ici elle reste sur Cloudflare,
   dans des "secrets" que personne ne peut relire, pas même nous.
 
-  Routes (exigent l'en-tête  Authorization: Bearer <SYNC_TOKEN>, sauf
-  /api/health et /api/character quand PUBLIC_READ est activé) :
+  Mode public (par défaut) : comme une appli publique, n'importe qui peut
+  consulter n'importe quel personnage SANS code d'accès. Les données
+  Battle.net d'un personnage sont de toute façon publiques (Armurerie).
+  Pour éviter les abus de votre clé Battle.net :
+    - les réponses sont gardées 10 min en cache (un même perso consulté
+      100 fois = 1 seul appel à Battle.net) ;
+    - chaque adresse IP est limitée (voir RATE_LIMIT_PER_MINUTE et
+      BNET_LIMIT_PER_10_MIN plus bas) ; au-delà, réponse 429.
+  Le code d'accès (SYNC_TOKEN) ne sert plus qu'au fichier de l'addon
+  (sacs, or), envoyé par le PC : lui reste privé.
+
+  Routes (lecture libre, sauf /api/addon qui exige toujours l'en-tête
+  Authorization: Bearer <SYNC_TOKEN> ; avec PRIVATE="true", tout l'exige) :
     GET  /api/health                  vérifie la configuration (sans rien révéler)
     GET  /api/character/<nom>         données Battle.net simplifiées (cache 10 min)
          ?fresh=1   ignore le cache   ?raw=1   renvoie les réponses brutes (débogage)
     GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours)
     GET  /api/characters              noms de personnages connus, pour aider la saisie dans la PWA
-                                      (sans jeton : seulement ALLOWED_CHARACTERS)
+                                      (sans jeton : ceux déjà trouvés et ALLOWED_CHARACTERS)
     GET  /api/addon                   dernier ForeverCompanion.lua reçu (texte)
     PUT  /api/addon                   envoie un nouveau ForeverCompanion.lua (script PC)
 
   Configuration dans le tableau de bord Cloudflare (voir docs/SYNC.md) :
     Secrets   : BNET_CLIENT_ID, BNET_CLIENT_SECRET, SYNC_TOKEN
     Variables : ALLOWED_ORIGINS     adresses autorisées de la PWA, séparées par des virgules
-                ALLOWED_CHARACTERS  (facultatif) noms lisibles SANS jeton, séparés par des virgules
-                                    (avec le jeton, tous les personnages sont lisibles)
-                PUBLIC_READ         (facultatif) "true" : lecture Battle.net SANS jeton,
-                                    pour les seuls personnages de ALLOWED_CHARACTERS
+                ALLOWED_CHARACTERS  (facultatif) noms proposés dans l'appli, séparés par des virgules
+                                    (ne limite plus rien : tous les personnages sont lisibles)
+                PRIVATE             (facultatif) "true" : relais privé, tout exige le jeton
+                RATE_LIMIT_PER_MINUTE (facultatif) requêtes par minute et par IP sans jeton, 60 par défaut
+                BNET_LIMIT_PER_10_MIN (facultatif) appels réels à Battle.net (hors cache) par IP
+                                    et par tranche de 10 min, sans jeton, 20 par défaut
                 BNET_REGION         (facultatif) "eu" par défaut
                 BNET_NAMESPACE      (facultatif) "profile-forever-eu" par défaut
                 BNET_LOCALE         (facultatif) "fr_FR" par défaut
@@ -62,6 +75,7 @@ const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ai
 const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
 const KNOWN_KEY = "known:characters";    // noms des personnages déjà trouvés sur Battle.net
 const MAX_KNOWN = 50;
+const PUBLIC_FRESH_MIN_AGE = 120;        // sans jeton, ?fresh=1 n'est suivi que si le cache a plus de 2 min
 
 // Sous-ressources demandées à l'API pour un personnage.
 // "" = la fiche principale (/profile/wow/character/<slug>).
@@ -130,7 +144,7 @@ function corsHeaders(request, env) {
   const headers = {
     "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Access-Control-Expose-Headers": "X-Uploaded-At, X-Cache",
+    "Access-Control-Expose-Headers": "X-Uploaded-At, X-Cache, Retry-After",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };
@@ -499,51 +513,121 @@ function simplifyCharacter(raw, errors = {}) {
    Routes
    ====================================================================== */
 
+/* ======================================================================
+   Cache et limite de requêtes
+   ====================================================================== */
+
+// Nombre entier lu dans la configuration, avec valeur par défaut.
+const num = (env, key, def) => {
+  const n = Number.parseInt(env[key], 10);
+  return Number.isFinite(n) && n > 0 ? n : def;
+};
+
+/*
+  Cache des réponses Battle.net. Sur Cloudflare, on utilise la "Cache API"
+  (caches.default) : gratuite et sans limite d'écritures, contrairement à
+  KV (1000 écritures par jour sur l'offre gratuite), ce qui compte quand
+  tout le monde peut consulter n'importe quel perso. Ce cache est propre
+  à chaque centre de données Cloudflare, ce qui suffit ici. Hors
+  Cloudflare (tests), on se rabat sur KV.
+  La Cache API range des Response sous une adresse : on en fabrique une
+  fictive à partir de la clé.
+*/
+const cacheUrl = (key) => `https://forever-relay.cache/${encodeURIComponent(key)}`;
+
+async function cacheGet(env, key) {
+  const cache = globalThis.caches?.default;
+  if (cache) {
+    const hit = await cache.match(cacheUrl(key));
+    return hit ? hit.text() : null;
+  }
+  return env.ADDON_KV ? env.ADDON_KV.get(key) : null;
+}
+
+async function cachePut(env, key, body, ttl) {
+  const cache = globalThis.caches?.default;
+  if (cache) {
+    await cache.put(cacheUrl(key), new Response(body, { headers: { "Cache-Control": `max-age=${ttl}` } }));
+  } else if (env.ADDON_KV) {
+    await env.ADDON_KV.put(key, body, { expirationTtl: ttl });
+  }
+}
+
+/*
+  Limite de requêtes par adresse IP ("fenêtre fixe") : on compte les
+  requêtes de chaque IP par tranche de "windowSeconds" secondes. Au-delà
+  de "max", on répond 429 (Too Many Requests) avec l'en-tête Retry-After.
+  Cloudflare donne l'IP du visiteur dans l'en-tête CF-Connecting-IP.
+  Le compteur est rangé dans la Cache API : ce n'est pas parfaitement
+  exact (deux requêtes simultanées peuvent lire la même valeur), mais
+  cela suffit à freiner un abus, sans rien payer.
+  Hors Cloudflare (tests), le compteur est gardé en mémoire, à part pour
+  chaque "env" (WeakMap : une table dont les clés sont des objets).
+*/
+const memoryCounters = new WeakMap();
+
+async function rateLimit(request, env, bucket, max, windowSeconds) {
+  const ip = request.headers.get("CF-Connecting-IP") ?? "inconnue";
+  const now = Math.floor(Date.now() / 1000);
+  const windowId = Math.floor(now / windowSeconds);
+  const key = `${bucket}:${ip}:${windowId}`;
+  const retryAfter = (windowId + 1) * windowSeconds - now;
+  let count;
+  const cache = globalThis.caches?.default;
+  if (cache) {
+    const old = await cache.match(cacheUrl(`rate:${key}`));
+    count = (old ? Number(await old.text()) || 0 : 0) + 1;
+    await cache.put(cacheUrl(`rate:${key}`), new Response(String(count), { headers: { "Cache-Control": `max-age=${retryAfter + 1}` } }));
+  } else {
+    if (!memoryCounters.has(env)) memoryCounters.set(env, new Map());
+    const counters = memoryCounters.get(env);
+    count = (counters.get(key) ?? 0) + 1;
+    counters.set(key, count);
+  }
+  if (count > max) {
+    const err = new HttpError(429, `Trop de demandes depuis votre connexion. Réessayez dans ${Math.ceil(retryAfter / 60)} min.`);
+    err.retryAfter = retryAfter;
+    throw err;
+  }
+}
+
 async function handleCharacter(request, env, ctx, name, authenticated) {
   const slug = characterSlug(name);
   if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
 
-  /*
-    La liste ALLOWED_CHARACTERS ne limite que la lecture SANS jeton
-    (PUBLIC_READ). Avec le jeton, on peut consulter n'importe quel personnage.
-  */
-  const allowedChars = list(env.ALLOWED_CHARACTERS).map(characterSlug);
-  if (!authenticated && !allowedChars.includes(slug)) {
-    throw new HttpError(403, `« ${name.trim()} » ne fait pas partie des personnages consultables sans code d'accès (variable ALLOWED_CHARACTERS).`);
-  }
-
   const url = new URL(request.url);
-  // Sans jeton (lecture publique), on impose le cache : impossible de
-  // forcer des appels répétés à Battle.net avec ?fresh=1 ou ?raw=1.
+  // ?raw=1 (débogage) : réservé au propriétaire du relais.
   if (url.searchParams.get("raw") === "1" && authenticated) {
     const { raw, errors } = await fetchCharacterRaw(env, slug);
     return json({ raw, errors });
   }
 
   /*
-    Cache dans KV : la clé expire toute seule après 10 minutes
-    (expirationTtl). On ne l'utilise que si la liaison ADDON_KV existe.
-    L'API n'est de toute façon mise à jour que 20 à 40 min après la
-    déconnexion, inutile de l'interroger plus souvent.
+    Cache de 10 minutes (voir cacheGet). L'API n'est de toute façon mise
+    à jour que 20 à 40 min après la déconnexion, inutile de l'interroger
+    plus souvent. ?fresh=1 ignore le cache : toujours avec le jeton, et
+    sans jeton seulement si la copie a plus de 2 minutes (sinon, on
+    pourrait forcer des appels répétés à Battle.net).
   */
   const cacheKey = `bnet:${slug}`;
-  if (env.ADDON_KV && !(url.searchParams.get("fresh") === "1" && authenticated)) {
-    const cached = await env.ADDON_KV.get(cacheKey);
-    if (cached) return new Response(cached, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "HIT", "Cache-Control": "no-store" } });
+  const cached = await cacheGet(env, cacheKey);
+  if (cached) {
+    let age = Infinity;
+    try { age = Date.now() / 1000 - (JSON.parse(cached).fetchedAt ?? 0); } catch { /* copie illisible : on la remplace */ }
+    const wantsFresh = url.searchParams.get("fresh") === "1" && (authenticated || age > PUBLIC_FRESH_MIN_AGE);
+    if (!wantsFresh) return new Response(cached, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "HIT", "Cache-Control": "no-store" } });
   }
+
+  // Appel réel à Battle.net : limité par IP pour les visiteurs sans jeton.
+  if (!authenticated) await rateLimit(request, env, "bnet", num(env, "BNET_LIMIT_PER_10_MIN", 20), 600);
 
   const { raw, errors, token } = await fetchCharacterRaw(env, slug);
   const character = simplifyCharacter(raw, errors);
   await addItemIcons(env, token, character.equipment, raw.equipment);
   const body = JSON.stringify(character);
-  if (env.ADDON_KV) {
-    // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
-    const write = Promise.all([
-      env.ADDON_KV.put(cacheKey, body, { expirationTtl: CACHE_TTL_SECONDS }),
-      rememberKnown(env, character.identity?.name),
-    ]);
-    if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
-  }
+  // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
+  const write = Promise.all([cachePut(env, cacheKey, body, CACHE_TTL_SECONDS), rememberKnown(env, character.identity?.name)]);
+  if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
   return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "MISS", "Cache-Control": "no-store" } });
 }
 
@@ -607,8 +691,8 @@ function addonCharacterNames(text) {
 
 /*
   Noms connus du relais, pour aider la saisie dans la PWA (accents !).
-  Sans jeton : seulement les noms de ALLOWED_CHARACTERS (déjà publics).
-  Avec jeton : ceux-là, plus ceux du fichier de l'addon et ceux déjà trouvés.
+  Pour tous : ceux déjà trouvés sur Battle.net (publics) et ALLOWED_CHARACTERS.
+  Avec jeton : en plus, ceux du fichier de l'addon (privé).
 */
 async function handleCharacters(env, authenticated) {
   const out = [];
@@ -619,8 +703,8 @@ async function handleCharacters(env, authenticated) {
     seen.add(slug);
     out.push({ name: name.trim(), source });
   };
+  for (const n of await readKnown(env)) add(n, "battlenet");
   if (authenticated) {
-    for (const n of await readKnown(env)) add(n, "battlenet");
     const addon = env.ADDON_KV ? await env.ADDON_KV.get(ADDON_KEY) : null;
     if (addon) for (const n of addonCharacterNames(addon)) add(n, "addon");
   }
@@ -661,7 +745,7 @@ function handleHealth(env, authenticated) {
   return json({
     ok: true,
     authenticated,
-    publicRead: publicReadEnabled(env),
+    publicRead: !isPrivate(env),
     battlenet: Boolean(env.BNET_CLIENT_ID && env.BNET_CLIENT_SECRET),
     kv: Boolean(env.ADDON_KV),
     namespace: conf(env, "BNET_NAMESPACE"),
@@ -670,17 +754,8 @@ function handleHealth(env, authenticated) {
   });
 }
 
-/*
-  Lecture publique : les données Battle.net d'un personnage sont déjà
-  publiques (comme sur l'Armurerie). Si PUBLIC_READ vaut "true", on les
-  sert sans jeton, mais SEULEMENT si ALLOWED_CHARACTERS est rempli (sinon
-  n'importe qui pourrait utiliser votre clé pour n'importe quel personnage).
-  Le fichier de l'addon (sacs, or) et l'envoi depuis le PC exigent
-  toujours le jeton.
-*/
-function publicReadEnabled(env) {
-  return conf(env, "PUBLIC_READ").toLowerCase() === "true" && list(env.ALLOWED_CHARACTERS).length > 0;
-}
+// Relais privé (PRIVATE="true") : toute lecture exige le jeton, comme avant.
+const isPrivate = (env) => conf(env, "PRIVATE").toLowerCase() === "true";
 
 async function route(request, env, ctx) {
   const url = new URL(request.url);
@@ -694,11 +769,13 @@ async function route(request, env, ctx) {
     throw new HttpError(401, "Jeton de synchro invalide.");
   };
   // Un jeton envoyé mais faux est toujours refusé, même en lecture publique.
-  if (auth) requireToken();
-  else if (!publicReadEnabled(env)) requireToken();
+  if (auth || isPrivate(env)) requireToken();
 
   const m = /^\/api\/character\/([^/]+)$/.exec(path);
   if (path === "/api/health" && request.method === "GET") return handleHealth(env, authenticated);
+  // Lectures publiques : limite générale par IP (le cache rend la plupart très légères).
+  const isRead = request.method === "GET" && (m || path === "/api/icons" || path === "/api/characters");
+  if (isRead && !authenticated) await rateLimit(request, env, "req", num(env, "RATE_LIMIT_PER_MINUTE", 60), 60);
   if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
   if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
   if (path === "/api/characters" && request.method === "GET") return handleCharacters(env, authenticated);
@@ -716,16 +793,20 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
 
     let response;
+    let err429 = null;
     try {
       response = await route(request, env, ctx);
     } catch (err) {
       if (!(err instanceof HttpError)) console.error(err); // visible dans les journaux Cloudflare
+      err429 = err.retryAfter ?? null;
       response = error(err.status ?? 500, err instanceof HttpError ? err.message : "Erreur interne du relais.");
     }
     // On ajoute les en-têtes CORS à toutes les réponses, erreurs comprises,
     // sinon la PWA ne pourrait même pas lire le message d'erreur.
     const headers = new Headers(response.headers);
     for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+    // Trop de demandes : on indique dans combien de secondes réessayer.
+    if (response.status === 429 && typeof err429 === "number") headers.set("Retry-After", String(err429));
     return new Response(response.body, { status: response.status, headers });
   },
 };

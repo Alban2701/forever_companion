@@ -126,11 +126,20 @@
 
     /* ---------------- Tests ---------------- */
 
-    test("refuse une requête sans jeton (401)", async () => {
+    test("fichier de l'addon : refusé sans jeton (401), même en mode public", async () => {
       mockBattleNet();
-      const r = await call("/api/health", makeEnv());
+      const r = await call("/api/addon", makeEnv());
       assertEqual(r.status, 401);
       assert((await r.json()).error.includes("Jeton"));
+    });
+
+    test("relais privé (PRIVATE) : toute lecture exige le jeton", async () => {
+      mockBattleNet();
+      const env = makeEnv({ PRIVATE: "true" });
+      for (const path of ["/api/health", "/api/character/brêle-étendard", "/api/icons?ids=1", "/api/characters"]) {
+        assertEqual((await call(path, env)).status, 401, path);
+      }
+      assertEqual((await call("/api/character/brêle-étendard", env, { headers: AUTH })).status, 200);
     });
 
     test("refuse un mauvais jeton (401)", async () => {
@@ -143,7 +152,7 @@
       mockBattleNet();
       const r = await call("/api/health", makeEnv(), { headers: AUTH });
       const body = await r.json();
-      assertEqual(body, { ok: true, authenticated: true, publicRead: false, battlenet: true, kv: true, namespace: "profile-forever-eu", staticNamespace: "static-forever-eu", region: "eu" });
+      assertEqual(body, { ok: true, authenticated: true, publicRead: true, battlenet: true, kv: true, namespace: "profile-forever-eu", staticNamespace: "static-forever-eu", region: "eu" });
       assert(!JSON.stringify(body).includes("secret"), "aucun secret dans la réponse");
     });
 
@@ -157,7 +166,7 @@
     });
 
     test("les erreurs portent aussi les en-têtes CORS", async () => {
-      const r = await worker.fetch(reqWithOrigin("/api/health", "GET", "https://pwa.example"), makeEnv(), {});
+      const r = await worker.fetch(reqWithOrigin("/api/addon", "GET", "https://pwa.example"), makeEnv(), {});
       assertEqual(r.status, 401);
       assertEqual(r.headers.get("Access-Control-Allow-Origin"), "https://pwa.example");
     });
@@ -244,11 +253,11 @@
       assert((await r.json()).error.includes("BNET_CLIENT_ID"));
     });
 
-    test("avec le jeton, ALLOWED_CHARACTERS ne bloque aucun personnage", async () => {
+    test("ALLOWED_CHARACTERS ne bloque plus aucun personnage", async () => {
       mockBattleNet();
-      const env = makeEnv({ ALLOWED_CHARACTERS: "Brêle Étendard", PUBLIC_READ: "true" });
+      const env = makeEnv({ ALLOWED_CHARACTERS: "Brêle Étendard" });
       // 404 = la requête est bien allée jusqu'au (faux) Battle.net, elle n'a pas été bloquée (403)
-      assertEqual((await call("/api/character/autre-perso", env, { headers: AUTH })).status, 404);
+      assertEqual((await call("/api/character/autre-perso", env)).status, 404);
       assertEqual((await call("/api/character/BRÊLE-ÉTENDARD", env, { headers: AUTH })).status, 200);
     });
 
@@ -277,32 +286,57 @@
       assert((await r.json()).error.includes("SYNC_TOKEN"));
     });
 
-    test("lecture publique : personnage autorisé sans jeton, cache imposé", async () => {
+    test("lecture publique : n'importe quel perso sans jeton, cache imposé", async () => {
       mockBattleNet();
-      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Brêle Étendard" });
+      const env = makeEnv();
       assertEqual((await call("/api/character/brêle-étendard", env)).status, 200);
       const n = calls.length;
       const again = await call("/api/character/brêle-étendard?fresh=1", env);
-      assertEqual(again.headers.get("X-Cache"), "HIT", "?fresh=1 ignoré sans jeton");
+      assertEqual(again.headers.get("X-Cache"), "HIT", "?fresh=1 ignoré sans jeton si le cache a moins de 2 min");
       assertEqual(calls.length, n);
       const raw = await (await call("/api/character/brêle-étendard?raw=1", env)).json();
       assertEqual(raw.source, "battlenet", "?raw=1 ignoré sans jeton");
-      assertEqual((await call("/api/character/autre", env)).status, 403);
       const health = await (await call("/api/health", env)).json();
       assertEqual([health.authenticated, health.publicRead], [false, true]);
     });
 
+    test("lecture publique : ?fresh=1 suivi si le cache a plus de 2 min", async () => {
+      mockBattleNet();
+      const env = makeEnv();
+      await call("/api/character/brêle-étendard", env);
+      // On vieillit la copie en cache de 5 minutes.
+      const entry = env.ADDON_KV.store.get("bnet:brêle-étendard");
+      entry.value = JSON.stringify({ ...JSON.parse(entry.value), fetchedAt: Math.floor(Date.now() / 1000) - 300 });
+      const r = await call("/api/character/brêle-étendard?fresh=1", env);
+      assertEqual(r.headers.get("X-Cache"), "MISS");
+    });
+
     test("lecture publique : addon toujours protégé, mauvais jeton refusé", async () => {
-      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Brêle Étendard" });
+      const env = makeEnv();
       assertEqual((await call("/api/addon", env)).status, 401);
       assertEqual((await call("/api/addon", env, { method: "PUT", body: LUA })).status, 401);
       assertEqual((await call("/api/character/brêle-étendard", env, { headers: { Authorization: "Bearer faux" } })).status, 401);
     });
 
-    test("lecture publique inactive sans ALLOWED_CHARACTERS", async () => {
+    test("limite par IP : appels Battle.net hors cache, puis 429 avec Retry-After", async () => {
+      mockBattleNet({ unknownCharacter: true });
+      const env = makeEnv({ BNET_LIMIT_PER_10_MIN: "3" });
+      const ip = (n) => ({ headers: { "CF-Connecting-IP": n } });
+      for (let i = 0; i < 3; i++) assertEqual((await call(`/api/character/inconnu-${i}`, env, ip("1.1.1.1"))).status, 404);
+      const r = await worker.fetch(req("/api/character/inconnu-4", ip("1.1.1.1")), env, { waitUntil() {} });
+      assertEqual(r.status, 429);
+      assert(Number(r.headers.get("Retry-After")) > 0, "Retry-After");
+      // Une autre IP n'est pas touchée, ni le propriétaire avec son jeton.
+      assertEqual((await call("/api/character/inconnu-5", env, ip("2.2.2.2"))).status, 404);
+      assertEqual((await call("/api/character/inconnu-6", env, { headers: { ...AUTH, "CF-Connecting-IP": "1.1.1.1" } })).status, 404);
+    });
+
+    test("limite par IP : requêtes servies par le cache aussi limitées (par minute)", async () => {
       mockBattleNet();
-      const env = makeEnv({ PUBLIC_READ: "true" });
-      assertEqual((await call("/api/character/brêle-étendard", env)).status, 401);
+      const env = makeEnv({ RATE_LIMIT_PER_MINUTE: "5" });
+      const statuses = [];
+      for (let i = 0; i < 7; i++) statuses.push((await call("/api/character/brêle-étendard", env)).status);
+      assertEqual(statuses, [200, 200, 200, 200, 200, 429, 429]);
     });
 
     test("équipement : icône de chaque objet (item-media), namespace static", async () => {
@@ -349,24 +383,23 @@
       assertEqual((await call("/api/icons", makeEnv(), { headers: AUTH })).status, 400);
       const many = Array.from({ length: 41 }, (_, i) => i + 1).join(",");
       assertEqual((await call(`/api/icons?ids=${many}`, makeEnv(), { headers: AUTH })).status, 400);
-      assertEqual((await call("/api/icons?ids=6378", makeEnv())).status, 401);
-      const pub = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Brêle Étendard" });
-      assertEqual((await call("/api/icons?ids=6378", pub)).status, 200);
+      assertEqual((await call("/api/icons?ids=6378", makeEnv())).status, 200);
+      assertEqual((await call("/api/icons?ids=6378", makeEnv({ PRIVATE: "true" }))).status, 401);
     });
 
     test("route inconnue : 404", async () => {
       assertEqual((await call("/api/nimporte", makeEnv(), { headers: AUTH })).status, 404);
     });
 
-    test("noms connus : ALLOWED_CHARACTERS sans jeton, plus addon et persos trouvés avec jeton", async () => {
+    test("noms connus : persos trouvés et ALLOWED_CHARACTERS pour tous, addon avec jeton", async () => {
       mockBattleNet();
-      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Zoé" });
+      const env = makeEnv({ ALLOWED_CHARACTERS: "Zoé" });
       // Un perso trouvé sur Battle.net est mémorisé avec son nom exact.
       await call("/api/character/brêle-étendard", env, { headers: AUTH });
       const addon = 'ForeverCompanionDB = {\n\t["characters"] = {\n\t\t["Grokzug-Forever"] = {\n\t\t\t["bags"] = {\n\t\t\t},\n\t\t},\n\t},\n\t["settings"] = {\n\t\t["Pas-Un-Perso"] = {\n\t\t},\n\t},\n}\n';
       assertEqual((await call("/api/addon", env, { method: "PUT", body: addon, headers: AUTH })).status, 200);
       const pub = await (await call("/api/characters", env)).json();
-      assertEqual(pub.characters.map((c) => c.name), ["Zoé"]);
+      assertEqual(pub.characters.map((c) => c.name), ["Brêle Étendard", "Zoé"]);
       const full = await (await call("/api/characters", env, { headers: AUTH })).json();
       assertEqual(full.characters.map((c) => c.name), ["Brêle Étendard", "Grokzug", "Zoé"]);
       // Déjà connu : pas de nouvelle écriture.
@@ -375,8 +408,8 @@
       assertEqual(env.ADDON_KV.store.get("known:characters").value, before);
     });
 
-    test("noms connus : refusé sans jeton si la lecture publique est inactive", async () => {
-      assertEqual((await call("/api/characters", makeEnv())).status, 401);
+    test("noms connus : refusé sans jeton si le relais est privé", async () => {
+      assertEqual((await call("/api/characters", makeEnv({ PRIVATE: "true" }))).status, 401);
     });
 
     runTests();
