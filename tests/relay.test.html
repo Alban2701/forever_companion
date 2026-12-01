@@ -107,7 +107,20 @@
     // Icônes renvoyées par le faux item-media (2002 n'a pas de lien "media" : URL construite par le relais).
     const SPELL_ICONS = { 777: "https://render.example/icons/56/spell_holy_01.jpg" };
     const ICONS = { 1001: "https://render.example/icons/56/inv_helmet_01.jpg", 2002: "https://render.example/icons/56/inv_hammer_01.jpg", 6378: "https://render.example/icons/56/inv_cap.jpg" };
-    function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false, slug = "brêle-étendard", profileName = null } = {}) {
+    // Faux Battle.net pour la guilde "tasty-skulls" (chemin donné par le lien de la fiche).
+    const GUILD_HREF = "https://eu.api.blizzard.com/data/wow/guild/forever/tasty-skulls?namespace=profile-forever-eu";
+    const GUILD = { id: 42, name: "Tasty Skulls", faction: { type: "HORDE", name: "Horde" }, realm: { name: "Forever", slug: "forever" },
+      member_count: 3, achievement_points: 55, created_timestamp: NOW - 30 * 86400_000 };
+    const member = (name, slug, level, classId, rank) => ({ rank, character: {
+      name, level, id: level, playable_class: { id: classId }, playable_race: { id: 2 },
+      key: { href: `https://eu.api.blizzard.com/profile/wow/character/${encodeURIComponent(slug)}?namespace=profile-forever-eu` } } });
+    const ROSTER = { guild: { name: "Tasty Skulls" }, members: [
+      member("Zug", "zug", 12, 1, 3),
+      member("Maelok", "maelok-sorciédok", 20, 9, 1), // nom tronqué par Battle.net, complet dans le lien
+      member("Brêle Étendard", "brêle-étendard", 24, 9, 0),
+    ] };
+
+    function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false, slug = "brêle-étendard", profileName = null, guild = undefined } = {}) {
       calls = [];
       window.fetch = async (input, init = {}) => {
         const url = new URL(String(input));
@@ -127,12 +140,19 @@
           const icon = ICONS[media[1]];
           return icon ? Response.json({ assets: [{ key: "icon", value: icon, file_data_id: 1 }] }) : new Response("{}", { status: 404 });
         }
+        const g = /^\/data\/wow\/guild\/(.+?)(\/roster)?$/.exec(url.pathname);
+        if (g) {
+          if (decodeURIComponent(g[1]) !== "forever/tasty-skulls") return new Response("{}", { status: 404 });
+          return Response.json(g[2] ? ROSTER : GUILD);
+        }
         const prefix = "/profile/wow/character/" + encodeURIComponent(slug);
         if (unknownCharacter || !url.pathname.startsWith(prefix)) return new Response("{}", { status: 404 });
         const suffix = url.pathname.slice(prefix.length);
         if (missing.includes(suffix) || !(suffix in FIXTURES)) return new Response("{}", { status: 404 });
         // profileName : nom renvoyé par Battle.net (ex. prénom seul pour un nom en deux mots).
         if (suffix === "" && profileName) return Response.json({ ...FIXTURES[suffix], name: profileName });
+        // guild : référence de guilde à mettre dans la fiche (null = sans guilde).
+        if (suffix === "" && guild !== undefined) return Response.json({ ...FIXTURES[suffix], guild });
         return Response.json(FIXTURES[suffix]);
       };
     }
@@ -205,7 +225,7 @@
       assertEqual(c.source, "battlenet");
       assertEqual(c.identity.name, "Brêle Étendard");
       assertEqual(c.identity.class, "Paladin");
-      assertEqual(c.identity.guild, { name: "Les Veilleurs" });
+      assertEqual(c.identity.guild, { name: "Les Veilleurs", path: "les-veilleurs" });
       assertEqual(c.lastLogin, Math.floor((NOW - 3600_000) / 1000));
       assertEqual(c.equipment.map((e) => [e.slot, e.slotId, e.quality, e.itemLevel]), [["HeadSlot", 1, 2, 20], ["MainHandSlot", 16, 3, 23]]);
       assertEqual(c.talents.mainTree, "Vindicte");
@@ -477,6 +497,71 @@
 
     test("noms connus : refusé sans jeton si le relais est privé", async () => {
       assertEqual((await call("/api/characters", makeEnv({ PRIVATE: "true" }))).status, 401);
+    });
+
+    test("guilde : infos et membres, chemin suivi depuis la fiche, puis cache", async () => {
+      mockBattleNet({ guild: { name: "Tasty Skulls", id: 42, key: { href: GUILD_HREF } } });
+      const env = makeEnv();
+      const r = await call("/api/guild/br%C3%AAle-%C3%A9tendard", env);
+      assertEqual(r.status, 200);
+      assertEqual(r.headers.get("X-Cache"), "MISS");
+      const body = await r.json();
+      assertEqual(body.path, "forever/tasty-skulls");
+      assertEqual([body.name, body.faction, body.memberCount, body.achievementPoints], ["Tasty Skulls", "Horde", 3, 55]);
+      // Tri par rang, nom complet retrouvé grâce au lien, slug prêt pour /api/character.
+      assertEqual(body.members.map((m) => [m.name, m.slug, m.rank, m.rankName]), [
+        ["Brêle Étendard", "brêle-étendard", 0, "Maître de guilde"],
+        ["Maelok Sorciédok", "maelok-sorciédok", 1, "Rang 1"],
+        ["Zug", "zug", 3, "Rang 3"],
+      ]);
+      assertEqual([body.members[0].classId, body.members[0].raceId, body.members[0].level], [9, 2, 24]);
+      // Seule la fiche principale est demandée (pas les 10 sections), puis guilde + membres.
+      const bnet = calls.filter((c) => c.url.hostname.endsWith("api.blizzard.com")).map((c) => c.url.pathname);
+      assertEqual(bnet.length, 3, "1 fiche + guilde + membres");
+      // Deuxième demande : réponse du cache, aucun appel à Battle.net.
+      calls = [];
+      const again = await call("/api/guild/br%C3%AAle-%C3%A9tendard", env);
+      assertEqual(again.headers.get("X-Cache"), "HIT");
+      assertEqual(calls.length, 0);
+    });
+
+    test("guilde : la fiche déjà en cache donne le chemin sans rappeler Battle.net", async () => {
+      mockBattleNet({ guild: { name: "Tasty Skulls", id: 42, key: { href: GUILD_HREF } } });
+      const env = makeEnv();
+      const c = await (await call("/api/character/brêle-étendard", env)).json();
+      assertEqual(c.identity.guild, { name: "Tasty Skulls", path: "forever/tasty-skulls" });
+      calls = [];
+      assertEqual((await call("/api/guild/brêle-étendard", env)).status, 200);
+      const paths = calls.filter((x) => x.url.hostname.endsWith("api.blizzard.com")).map((x) => decodeURIComponent(x.url.pathname));
+      assertEqual(paths, ["/data/wow/guild/forever/tasty-skulls", "/data/wow/guild/forever/tasty-skulls/roster"]);
+    });
+
+    test("guilde : sans lien, chemin construit avec le royaume et le nom", async () => {
+      mockBattleNet({ guild: { name: "Tasty Skulls", realm: { slug: "forever" } } });
+      const body = await (await call("/api/guild/brêle-étendard", makeEnv())).json();
+      assertEqual(body.path, "forever/tasty-skulls");
+      assertEqual(body.members.length, 3);
+    });
+
+    test("guilde : perso sans guilde (404) et perso introuvable (404)", async () => {
+      mockBattleNet({ guild: null });
+      const r = await call("/api/guild/brêle-étendard", makeEnv());
+      assertEqual(r.status, 404);
+      assert((await r.json()).error.includes("pas de guilde"));
+      mockBattleNet({ unknownCharacter: true });
+      assertEqual((await call("/api/guild/personne", makeEnv())).status, 404);
+    });
+
+    test("guilde : comptée dans la limite par IP sans jeton", async () => {
+      mockBattleNet({ guild: { name: "Tasty Skulls", key: { href: GUILD_HREF } } });
+      const env = makeEnv({ BNET_LIMIT_PER_10_MIN: "1" });
+      // 1 appel réel autorisé (la fiche), le suivant (guilde + membres) dépasse la limite.
+      const r = await call("/api/guild/brêle-étendard", env);
+      assertEqual(r.status, 429);
+    });
+
+    test("guilde : relais privé, jeton exigé", async () => {
+      assertEqual((await call("/api/guild/brêle-étendard", makeEnv({ PRIVATE: "true" }))).status, 401);
     });
 
     runTests();

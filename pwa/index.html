@@ -144,6 +144,8 @@
     <div id="content" hidden>
       <!-- Barre des personnages : un bouton par perso, et « + » pour en ajouter un -->
       <nav id="roster" class="roster" aria-label="Personnages"></nav>
+      <!-- Consultation d'un membre de guilde (lecture seule, voir guild.js) -->
+      <div id="visit-bar" class="visit-bar" role="status" hidden></div>
       <p id="meta" class="meta muted small"></p>
 
       <div class="tabs-bar"><!-- bande collante opaque ; les onglets défilent dedans -->
@@ -154,6 +156,7 @@
         <a href="#quests">Quêtes</a>
         <a href="#reputations">Réputations</a>
         <a href="#achievements">Hauts faits</a>
+        <a href="#guild">Guilde</a>
       </nav>
       </div>
       <p class="swipe-hint muted small">Glissez vers la gauche ou la droite pour changer d'onglet</p>
@@ -170,6 +173,7 @@
         <section id="quests" class="card card-wide"><h2>Journal de quêtes</h2><div class="card-body"></div></section>
         <section id="reputations" class="card"><h2>Réputations</h2><div class="card-body"></div></section>
         <section id="achievements" class="card"><h2>Hauts faits</h2><div class="card-body"></div></section>
+        <section id="guild" class="card card-wide"><h2>Guilde</h2><div class="card-body"></div></section>
       </div>
 
       <p class="footer muted small"><span id="privacy-note"></span></p>
@@ -277,11 +281,13 @@
     </div>
   </dialog>
 
-  <!-- Ordre important : le parseur et sync.js doivent être chargés avant app.js -->
+  <!-- Ordre important : le parseur, sync.js et guild.js doivent être chargés avant app.js -->
   <script src="config.js"></script>
   <script src="lua-parser.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="sync.js"></script>
+  <!-- guild.js ne fait que déclarer des fonctions utilisées par app.js : il passe avant -->
+  <script src="guild.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

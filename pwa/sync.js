@@ -322,6 +322,18 @@
   }
 
   /*
+    Guilde d'un personnage et liste de ses membres (route /api/guild du
+    relais, voir handleGuild dans relay/worker.js). Un seul appel, même
+    pour une grande guilde : les fiches des membres ne sont demandées
+    qu'au toucher, une par une.
+  */
+  async function fetchGuild(settings, name) {
+    if (!characterSlug(name)) throw new Error("Nom de personnage vide.");
+    const data = await (await relayFetch(settings, `/api/guild/${encodeURIComponent(characterSlug(name))}`)).json();
+    return { ...data, members: Array.isArray(data?.members) ? data.members : [] };
+  }
+
+  /*
     Icônes d'objets (item-media) pour une liste d'ID, via le relais.
     Renvoie { "6378": "https://render.worldofwarcraft.com/...jpg" | null, ... }.
   */
@@ -472,7 +484,7 @@
   window.ForeverSync = {
     loadSettings, saveSettings, isConfigured, defaultRelayUrl, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames, matchNames,
     buildSetupLink, parseSetupLink, explainError,
-    checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchIcons, syncAll,
+    checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchGuild, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,
   };
 })();

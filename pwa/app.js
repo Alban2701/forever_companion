@@ -300,8 +300,8 @@ function findEntry(entries, key) {
     ?? null;
 }
 
-// Le personnage affiché, fusion de l'addon et de Battle.net.
-function currentCharacter(entry = findEntry(roster(), state.selected)) {
+// Le personnage affiché, fusion de l'addon et de Battle.net (ou le membre de guilde consulté, voir guild.js).
+function currentCharacter(entry = visitEntry() ?? findEntry(roster(), state.selected)) {
   const addonChar = entry?.addonKey ? state.db?.characters?.[entry.addonKey] ?? null : null;
   return Sync.mergeCharacter(addonChar, entry?.api ?? null);
 }
@@ -318,9 +318,12 @@ function render() {
   $("content").hidden = !(hasData || configured);
   renderSyncStatus();
 
-  const entry = findEntry(entries, state.selected) ?? entries[0] ?? null;
-  state.selected = entry?.key ?? null;
+  const followed = findEntry(entries, state.selected) ?? entries[0] ?? null;
+  state.selected = followed?.key ?? null;
+  // Pendant la consultation d'un membre de guilde, c'est lui qui est affiché (guild.js).
+  const entry = visitEntry() ?? followed;
   renderRoster(entries);
+  renderVisitBar();
   if ($("content").hidden) return;
   if (!entry) {
     $("content").dataset.view = "empty";
@@ -329,7 +332,7 @@ function render() {
   }
   if (!entry.addonKey && !entry.api) {
     $("content").dataset.view = "pending";
-    renderPending(entry);
+    if (entry.visit) renderVisitPending(entry); else renderPending(entry);
     return;
   }
   $("content").dataset.view = "full";
@@ -351,6 +354,7 @@ function render() {
   renderQuests(c);
   renderReputations(c);
   renderAchievements(c);
+  renderGuild(entry, c);
 }
 
 /*
@@ -360,7 +364,7 @@ function render() {
 function renderRoster(entries) {
   const chips = entries.map((e) => {
     const id = e.api?.identity ?? state.db?.characters?.[e.addonKey]?.identity ?? {};
-    const active = e.key === state.selected;
+    const active = e.key === state.selected && !visitEntry();
     const failed = Boolean(state.charErrors[e.slug]) && !e.api && !e.addonKey;
     const sub = id.level ? `Niv. ${id.level}${id.class ? ` · ${id.class}` : ""}` : failed ? "à vérifier" : "pas encore chargé";
     const initial = () => el("span", { class: "chip-avatar initial", text: (e.name[0] ?? "?").toUpperCase() });
@@ -434,7 +438,7 @@ function renderSheet(c) {
     c.money != null ? [el("dt", { text: "Or" }), el("dd", {}, formatMoney(c.money))] : null,
     zone.zone || zone.mapName ? [el("dt", { text: "Zone" }), el("dd", { text: [zone.zone ?? zone.mapName, zone.subZone].filter(Boolean).join(", ") })] : null,
     el("dt", { text: "Faction" }), el("dd", { text: id.faction ?? "?" }),
-    id.guild?.name ? [el("dt", { text: "Guilde" }), el("dd", { text: id.guild.rank ? `${id.guild.name} (${id.guild.rank})` : id.guild.name })] : null,
+    id.guild?.name ? [el("dt", { text: "Guilde" }), el("dd", {}, guildLink(id.guild))] : null,
     id.itemLevel ? [el("dt", { text: "Niveau d'objet" }), el("dd", { text: String(id.itemLevel) })] : null,
     id.achievementPoints != null ? [el("dt", { text: "Points de HF" }), el("dd", { text: String(id.achievementPoints) })] : null,
     el("dt", { text: "Talents" }), el("dd", {
@@ -1928,6 +1932,7 @@ function setupSync() {
     if (e.target.closest("[data-add]")) return openAdd();
     const chip = e.target.closest("[data-key]");
     if (!chip) return;
+    closeVisit(); // on quitte la consultation d'un membre de guilde
     state.selected = chip.dataset.key;
     save();
     render();
@@ -1993,6 +1998,8 @@ function setupUi() {
   setupTips();
   // Onglets en pages et glissement du doigt, sur téléphone (voir setupSwipeTabs).
   setupSwipeTabs();
+  // Onglet Guilde et consultation des membres (voir guild.js).
+  setupGuild();
   $("inv-search").addEventListener("input", () => renderInventory(currentCharacter().character));
 
   // Bouton "Installer" (Chrome, Edge, Android). Sur iPhone : Partager > Sur l'écran d'accueil.

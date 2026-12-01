@@ -28,6 +28,8 @@
     GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours)
     GET  /api/characters              noms de personnages connus, pour aider la saisie dans la PWA
                                       (sans jeton : ceux déjà trouvés et ALLOWED_CHARACTERS)
+    GET  /api/guild/<nom>             guilde du personnage <nom> et liste de ses membres (cache 10 min)
+         ?raw=1   renvoie les réponses brutes (débogage, avec le jeton seulement)
     GET  /api/addon                   dernier ForeverCompanion.lua reçu (texte)
     PUT  /api/addon                   envoie un nouveau ForeverCompanion.lua (script PC)
 
@@ -313,7 +315,8 @@ function simplifyProfile(p) {
     gender: nameOf(p.gender),
     faction: nameOf(p.faction),
     realm: nameOf(p.realm),
-    guild: p.guild ? { name: nameOf(p.guild) } : null,
+    // path : adresse de la guilde dans l'API (voir guildPath), pour /api/guild.
+    guild: p.guild ? { name: nameOf(p.guild), path: guildPath(p.guild, p.realm) } : null,
     title: p.active_title?.display_string ?? null,
     achievementPoints: p.achievement_points ?? null,
     itemLevel: p.equipped_item_level ?? p.average_item_level ?? null,
@@ -622,6 +625,161 @@ function simplifyCharacter(raw, errors = {}) {
 }
 
 /* ======================================================================
+   Guilde (API "guild" et "guild roster")
+   La fiche d'un perso contient une référence à sa guilde :
+     guild: { name, id, key: { href: "https://eu.api.blizzard.com/data/wow/guild/<royaume>/<guilde>?namespace=..." } }
+   On en garde le chemin après /data/wow/guild/ ("<royaume>/<guilde>").
+   Forever n'a pas vraiment de royaumes (voir CHARACTER_PATH) : plutôt que
+   de deviner la forme de l'adresse, on suit celle que donne Battle.net.
+   ====================================================================== */
+
+const GUILD_PREFIX = "/data/wow/guild/";
+// Un morceau de chemin acceptable : lettres (accents compris), chiffres, tiret, apostrophe.
+const SAFE_SEGMENT = /^[\p{L}\p{N}'-]+$/u;
+
+/*
+  Chemin de la guilde ("forever/tasty-skulls") à partir de la référence
+  donnée par la fiche du perso. Sans lien exploitable, on le fabrique avec
+  le royaume et le nom de la guilde. Renvoie null si rien ne convient.
+*/
+function guildPath(ref, characterRealm) {
+  const href = ref?.key?.href;
+  if (href && isBlizzardApi(href)) {
+    const path = new URL(href).pathname;
+    if (path.startsWith(GUILD_PREFIX)) {
+      const segments = path.slice(GUILD_PREFIX.length).split("/").filter(Boolean).map((x) => decodeURIComponent(x));
+      if (segments.length && segments.length <= 2 && segments.every((x) => SAFE_SEGMENT.test(x))) return segments.join("/");
+    }
+  }
+  const realm = ref?.realm?.slug ?? characterRealm?.slug ?? null;
+  const name = characterSlug(nameOf(ref));
+  if (!name) return null;
+  const segments = realm ? [realm, name] : [name];
+  return segments.every((x) => SAFE_SEGMENT.test(x)) ? segments.join("/") : null;
+}
+
+// Noms de rang : l'API ne donne que leur numéro (0 = maître de guilde).
+const rankName = (rank) => (rank === 0 ? "Maître de guilde" : typeof rank === "number" ? `Rang ${rank}` : null);
+
+/*
+  Nom d'un membre. Comme pour la fiche (voir fullCharacterName), le nom
+  renvoyé peut être tronqué au premier mot. Le lien vers sa fiche, lui,
+  contient le nom complet ("/profile/wow/character/maelok-sorciédok") :
+  on s'en sert pour retrouver les mots manquants.
+*/
+function memberSlug(character) {
+  const href = character?.key?.href;
+  if (href && isBlizzardApi(href)) {
+    const last = new URL(href).pathname.split("/").filter(Boolean).pop();
+    if (last) return characterSlug(decodeURIComponent(last));
+  }
+  return characterSlug(character?.name);
+}
+
+function simplifyGuild(guild, roster, errors = {}) {
+  const members = arr(roster?.members).map((m) => {
+    const ch = m.character ?? {};
+    const slug = memberSlug(ch);
+    return {
+      name: fullCharacterName(slug, ch.name),
+      slug,
+      level: ch.level ?? null,
+      classId: ch.playable_class?.id ?? null,
+      // Le roster ne donne souvent que l'ID de la classe et de la race : la PWA les traduit.
+      className: nameOf(ch.playable_class) ?? null,
+      raceId: ch.playable_race?.id ?? null,
+      raceName: nameOf(ch.playable_race) ?? null,
+      rank: typeof m.rank === "number" ? m.rank : null,
+      rankName: rankName(m.rank),
+    };
+  }).filter((m) => m.slug);
+  // Tri : rang (0 en premier), puis niveau décroissant, puis nom.
+  members.sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99) || (b.level ?? 0) - (a.level ?? 0) || a.name.localeCompare(b.name, "fr"));
+  return {
+    source: "battlenet",
+    fetchedAt: Math.floor(Date.now() / 1000),
+    name: guild?.name ?? nameOf(roster?.guild) ?? null,
+    faction: nameOf(guild?.faction) ?? nameOf(roster?.guild?.faction) ?? null,
+    realm: nameOf(guild?.realm) ?? nameOf(roster?.guild?.realm) ?? null,
+    memberCount: guild?.member_count ?? members.length,
+    achievementPoints: guild?.achievement_points ?? null,
+    createdAt: toSeconds(guild?.created_timestamp),
+    members,
+    errors,
+  };
+}
+
+/*
+  Chemin de la guilde d'un perso. Ordre de recherche, du moins coûteux au
+  plus coûteux :
+    1. sa fiche déjà en cache (bnet:<slug>) ;
+    2. le chemin déjà trouvé (guildof:<slug>) ;
+    3. sinon, un seul appel à Battle.net : la fiche principale du perso.
+  "" = le perso n'a pas de guilde (gardé en cache aussi).
+*/
+async function guildPathOf(request, env, slug, authenticated) {
+  const cachedChar = await cacheGet(env, `bnet:${slug}`);
+  if (cachedChar) {
+    try {
+      const c = JSON.parse(cachedChar);
+      if (!c.identity?.guild) return "";
+      if (c.identity.guild.path) return c.identity.guild.path;
+    } catch { /* copie illisible : on passe à la suite */ }
+  }
+  const known = await cacheGet(env, `guildof:${slug}`);
+  if (known != null) return known;
+
+  if (!authenticated) await rateLimit(request, env, "bnet", num(env, "BNET_LIMIT_PER_10_MIN", 20), 600);
+  const token = await getAccessToken(env);
+  let profile;
+  try {
+    profile = await fetchSection(env, token, characterBaseUrl(env, slug), "");
+  } catch (err) {
+    if (err.status === 404) throw new HttpError(404, `Personnage « ${slug} » introuvable.`);
+    throw new HttpError(502, `Battle.net indisponible (${err.message}).`);
+  }
+  const path = profile.guild ? guildPath(profile.guild, profile.realm) ?? "" : "";
+  await cachePut(env, `guildof:${slug}`, path, CACHE_TTL_SECONDS);
+  return path;
+}
+
+async function handleGuild(request, env, ctx, name, authenticated) {
+  const slug = characterSlug(name);
+  if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
+  const path = await guildPathOf(request, env, slug, authenticated);
+  if (!path) throw new HttpError(404, "Ce personnage n'a pas de guilde.");
+
+  const url = new URL(request.url);
+  const wantsRaw = url.searchParams.get("raw") === "1" && authenticated;
+  const cacheKey = `guild:${path}`;
+  if (!wantsRaw) {
+    const cached = await cacheGet(env, cacheKey);
+    if (cached) return new Response(cached, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "HIT", "Cache-Control": "no-store" } });
+  }
+
+  // Deux appels à Battle.net (guilde + membres), comptés comme un seul pour la limite par IP.
+  if (!authenticated) await rateLimit(request, env, "bnet", num(env, "BNET_LIMIT_PER_10_MIN", 20), 600);
+  const token = await getAccessToken(env);
+  const base = `https://${conf(env, "BNET_REGION")}.api.blizzard.com${GUILD_PREFIX}${path.split("/").map(encodeURIComponent).join("/")}`;
+  const [guild, roster] = await Promise.allSettled([fetchSection(env, token, base, ""), fetchSection(env, token, base, "/roster")]);
+  if (wantsRaw) {
+    return json({ path, guild: guild.value ?? guild.reason?.message, roster: roster.value ?? roster.reason?.message });
+  }
+  // Sans la guilde NI ses membres, il n'y a rien à montrer.
+  if (guild.status === "rejected" && roster.status === "rejected") {
+    if (guild.reason?.status === 404) throw new HttpError(404, "Guilde introuvable sur Battle.net (elle peut mettre un moment à apparaître).");
+    throw new HttpError(502, `Battle.net indisponible (${guild.reason?.message}).`);
+  }
+  const errors = {};
+  if (guild.status === "rejected") errors.guild = guild.reason?.message ?? "erreur";
+  if (roster.status === "rejected") errors.roster = roster.reason?.message ?? "erreur";
+  const body = JSON.stringify({ path, ...simplifyGuild(guild.value, roster.value, errors) });
+  const write = cachePut(env, cacheKey, body, CACHE_TTL_SECONDS);
+  if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
+  return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "MISS", "Cache-Control": "no-store" } });
+}
+
+/* ======================================================================
    Routes
    ====================================================================== */
 
@@ -895,11 +1053,13 @@ async function route(request, env, ctx) {
   if (auth || isPrivate(env)) requireToken();
 
   const m = /^\/api\/character\/([^/]+)$/.exec(path);
+  const g = /^\/api\/guild\/([^/]+)$/.exec(path);
   if (path === "/api/health" && request.method === "GET") return handleHealth(env, authenticated);
   // Lectures publiques : limite générale par IP (le cache rend la plupart très légères).
-  const isRead = request.method === "GET" && (m || path === "/api/icons" || path === "/api/characters");
+  const isRead = request.method === "GET" && (m || g || path === "/api/icons" || path === "/api/characters");
   if (isRead && !authenticated) await rateLimit(request, env, "req", num(env, "RATE_LIMIT_PER_MINUTE", 60), 60);
   if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
+  if (g && request.method === "GET") return handleGuild(request, env, ctx, decodeURIComponent(g[1]), authenticated);
   if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
   if (path === "/api/characters" && request.method === "GET") return handleCharacters(env, authenticated);
   requireToken(); // tout le reste exige le jeton
