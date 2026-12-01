@@ -62,11 +62,29 @@
       "/equipment": { equipped_items: [
         { slot: { type: "HEAD", name: "Tête" }, item: { id: 1001 }, name: "Heaume rouillé", quality: { type: "UNCOMMON" }, level: { value: 20 },
           media: { id: 1001, key: { href: "https://eu.api.blizzard.com/data/wow/media/item/1001?namespace=static-forever-eu" } } },
-        { slot: { type: "MAIN_HAND", name: "Main droite" }, item: { id: 2002 }, name: "Marteau", quality: { type: "RARE" }, level: { value: 23 } },
+        { slot: { type: "MAIN_HAND", name: "Main droite" }, item: { id: 2002 }, name: "Marteau", quality: { type: "RARE" }, level: { value: 23 },
+          // Champs de l'infobulle, comme les renvoie l'API Classic
+          binding: { type: "ON_EQUIP", name: "Lié quand équipé" },
+          inventory_type: { type: "TWOHWEAPON", name: "Deux mains" }, item_subclass: { name: "Masse" },
+          weapon: { damage: { display_string: "30 - 45 Dégâts" }, attack_speed: { display_string: "Vitesse 3,40" }, dps: { display_string: "(11,0 dégâts par seconde)" } },
+          stats: [
+            { type: { name: "Force" }, value: 5, display: { display_string: "+5 Force", color: { r: 255, g: 255, b: 255, a: 1 } } },
+            { type: { name: "Endurance" }, value: 3, is_negated: true, display: { display_string: "+3 Endurance", color: { r: 255, g: 255, b: 255, a: 1 } } },
+          ],
+          spells: [{ spell: { id: 9 }, description: "Équipé : Augmente le score de coup critique de 1 %.", display_color: { r: 0, g: 255, b: 0, a: 1 } }],
+          requirements: { level: { value: 18, display_string: "Niveau 18 requis" } },
+          durability: { value: 75, display_string: "Durabilité 75 / 75" },
+          set: { item_set: { name: "Panoplie du Marteau" }, display_string: "Panoplie du Marteau (1/2)",
+            items: [{ item: { name: "Marteau" }, is_equipped: true }, { item: { name: "Enclume" } }],
+            effects: [{ display_string: "(2) Prime : +10 Force", required_count: 2 }] },
+          description: "Il a forgé des légendes.",
+          sell_price: { value: 1234 },
+        },
       ] },
       "/specializations": { specialization_groups: [{ is_active: true, specializations: [
         { specialization_name: "Sacré", spent_points: 0, talents: [] },
-        { specialization_name: "Vindicte", spent_points: 15, talents: [{ talent: { name: "Bénédiction améliorée" }, talent_rank: 5 }] },
+        { specialization_name: "Vindicte", spent_points: 15, talents: [{ talent: { name: "Bénédiction améliorée" }, talent_rank: 5,
+          spell_tooltip: { spell: { id: 777, name: "Bénédiction améliorée" }, description: "Augmente de 5 % la puissance des bénédictions.", cast_time: "Instantané" } }] },
       ] }] },
       "/professions": {
         primaries: [{ profession: { name: "Minage" }, skill_points: 110, max_skill_points: 150, known_recipes: [{ id: 1, name: "Fondre du cuivre" }] }],
@@ -87,6 +105,7 @@
     // Remplace fetch() global par une fausse API. "calls" garde la trace des appels.
     let calls = [];
     // Icônes renvoyées par le faux item-media (2002 n'a pas de lien "media" : URL construite par le relais).
+    const SPELL_ICONS = { 777: "https://render.example/icons/56/spell_holy_01.jpg" };
     const ICONS = { 1001: "https://render.example/icons/56/inv_helmet_01.jpg", 2002: "https://render.example/icons/56/inv_hammer_01.jpg", 6378: "https://render.example/icons/56/inv_cap.jpg" };
     function mockBattleNet({ missing = [], tokenStatus = 200, unknownCharacter = false, slug = "brêle-étendard", profileName = null } = {}) {
       calls = [];
@@ -98,6 +117,11 @@
           return Response.json({ access_token: "tok-123", expires_in: 86399 });
         }
         assertEqual(init.headers?.Authorization, "Bearer tok-123", "jeton transmis à l'API");
+        const spell = /^\/data\/wow\/media\/spell\/(\d+)$/.exec(url.pathname);
+        if (spell) {
+          const icon = SPELL_ICONS[spell[1]];
+          return icon ? Response.json({ assets: [{ key: "icon", value: icon }] }) : new Response("{}", { status: 404 });
+        }
         const media = /^\/data\/wow\/media\/item\/(\d+)$/.exec(url.pathname);
         if (media) {
           const icon = ICONS[media[1]];
@@ -185,7 +209,8 @@
       assertEqual(c.lastLogin, Math.floor((NOW - 3600_000) / 1000));
       assertEqual(c.equipment.map((e) => [e.slot, e.slotId, e.quality, e.itemLevel]), [["HeadSlot", 1, 2, 20], ["MainHandSlot", 16, 3, 23]]);
       assertEqual(c.talents.mainTree, "Vindicte");
-      assertEqual(c.talents.trees[1].talents, [{ name: "Bénédiction améliorée", rank: 5 }]);
+      assertEqual(c.talents.trees[1].talents, [{ name: "Bénédiction améliorée", rank: 5, spellId: 777,
+        description: "Augmente de 5 % la puissance des bénédictions.", castTime: "Instantané", icon: SPELL_ICONS[777] }]);
       assertEqual(c.professions, [
         { name: "Minage", secondary: false, rank: 110, maxRank: 150 },
         { name: "Cuisine", secondary: true, rank: 40, maxRank: 75 },
@@ -339,6 +364,35 @@
       const statuses = [];
       for (let i = 0; i < 7; i++) statuses.push((await call("/api/character/brêle-étendard", env)).status);
       assertEqual(statuses, [200, 200, 200, 200, 200, 429, 429]);
+    });
+
+    test("équipement : infobulle complète (stats, arme, set, exigences...)", async () => {
+      mockBattleNet();
+      const c = await (await call("/api/character/brêle-étendard", makeEnv(), { headers: AUTH })).json();
+      assertEqual(c.equipment[0].tooltip, {}, "objet sans détail : infobulle vide");
+      const t = c.equipment[1].tooltip;
+      assertEqual([t.binding, t.slotName, t.subclass], ["Lié quand équipé", "Deux mains", "Masse"]);
+      assertEqual(t.weapon, { damage: "30 - 45 Dégâts", speed: "Vitesse 3,40", dps: "(11,0 dégâts par seconde)" });
+      assertEqual(t.stats, [{ text: "+5 Force", color: "#ffffff", negated: false }, { text: "+3 Endurance", color: "#ffffff", negated: true }]);
+      assertEqual(t.spells, [{ text: "Équipé : Augmente le score de coup critique de 1 %.", color: "#00ff00" }]);
+      assertEqual(t.requirements, ["Niveau 18 requis"]);
+      assertEqual(t.durability, "Durabilité 75 / 75");
+      assertEqual(t.set.name, "Panoplie du Marteau (1/2)");
+      assertEqual(t.set.items, [{ name: "Marteau", equipped: true }, { name: "Enclume", equipped: false }]);
+      assertEqual(t.set.effects, [{ text: "(2) Prime : +10 Force", active: false }]);
+      assertEqual([t.description, t.sellPrice], ["Il a forgé des légendes.", 1234]);
+    });
+
+    test("talents : icône du sort (spell-media), gardée dans le cache", async () => {
+      mockBattleNet();
+      const env = makeEnv();
+      await call("/api/character/brêle-étendard", env, { headers: AUTH });
+      const spellCalls = calls.filter((x) => x.url.pathname === "/data/wow/media/spell/777");
+      assertEqual(spellCalls.length, 1);
+      assertEqual(spellCalls[0].url.searchParams.get("namespace"), "static-forever-eu");
+      calls = [];
+      await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
+      assertEqual(calls.filter((x) => x.url.pathname.startsWith("/data/wow/media/spell/")).length, 0, "icône reprise du cache");
     });
 
     test("équipement : icône de chaque objet (item-media), namespace static", async () => {

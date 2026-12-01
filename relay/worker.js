@@ -333,8 +333,60 @@ function simplifyEquipment(e) {
       enchants: arr(it.enchantments).map((x) => x.display_string).filter(Boolean),
       // Adresse de l'icône (item-media) : ajoutée ensuite par addItemIcons.
       icon: null,
+      tooltip: itemTooltip(it),
     };
   });
+}
+
+/*
+  Infobulle d'un objet, comme dans le jeu. L'API d'équipement donne déjà
+  tout le texte, traduit dans la langue demandée (BNET_LOCALE) : on garde
+  seulement les chaînes à afficher, dans l'ordre de l'infobulle du jeu.
+  Les couleurs { r, g, b, a } deviennent du texte CSS "#rrggbb".
+*/
+const hex = (c) => (c && typeof c.r === "number"
+  ? "#" + [c.r, c.g, c.b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("")
+  : null);
+const text = (v) => (typeof v === "string" ? v : v?.display_string ?? null);
+
+function itemTooltip(it) {
+  const req = it.requirements ?? {};
+  const set = it.set;
+  const weapon = it.weapon;
+  const tip = {
+    nameDescription: text(it.name_description),
+    binding: nameOf(it.binding),
+    unique: it.unique_equipped ? (typeof it.unique_equipped === "string" ? it.unique_equipped : "Unique - Équipé") : null,
+    slotName: nameOf(it.inventory_type),
+    subclass: it.is_subclass_hidden ? null : nameOf(it.item_subclass),
+    weapon: weapon ? {
+      damage: text(weapon.damage),
+      speed: text(weapon.attack_speed),
+      dps: text(weapon.dps),
+    } : null,
+    armor: text(it.armor) ?? text(it.armor?.display),
+    // Stats de base (blanc) et bonus d'équipement (vert) : la couleur vient de l'API.
+    stats: arr(it.stats).map((st) => ({
+      text: text(st.display) ?? (st.value != null ? `+${st.value} ${nameOf(st.type) ?? ""}`.trim() : null),
+      color: hex(st.display?.color),
+      negated: Boolean(st.is_negated),
+    })).filter((st) => st.text),
+    durability: text(it.durability),
+    requirements: [
+      text(req.level), text(req.playable_classes), text(req.playable_races),
+      text(req.skill), text(req.reputation), text(req.ability),
+    ].filter(Boolean),
+    spells: arr(it.spells).map((sp) => ({ text: sp.description ?? nameOf(sp.spell), color: hex(sp.display_color) })).filter((sp) => sp.text),
+    set: set ? {
+      name: text(set) ?? nameOf(set.item_set),
+      items: arr(set.items).map((x) => ({ name: nameOf(x.item), equipped: Boolean(x.is_equipped) })),
+      effects: arr(set.effects).map((x) => ({ text: x.display_string, active: Boolean(x.is_active) })).filter((x) => x.text),
+    } : null,
+    description: typeof it.description === "string" ? it.description : null,
+    sellPrice: it.sell_price?.value ?? null, // en pièces de cuivre
+  };
+  // On retire les champs vides pour garder la réponse légère.
+  return Object.fromEntries(Object.entries(tip).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
 }
 
 /* ======================================================================
@@ -349,10 +401,10 @@ function simplifyEquipment(e) {
 // Seuls les serveurs d'API Blizzard reçoivent notre jeton OAuth.
 const isBlizzardApi = (url) => /^https:\/\/[a-z]{2}\.api\.blizzard\.com\//.test(url);
 
-function itemMediaUrl(env, id, href) {
+function mediaUrl(env, kind, id, href) {
   // Le lien fourni par l'API contient déjà le bon namespace : on le préfère.
   if (href && isBlizzardApi(href)) return new URL(href);
-  const url = new URL(`https://${conf(env, "BNET_REGION")}.api.blizzard.com/data/wow/media/item/${id}`);
+  const url = new URL(`https://${conf(env, "BNET_REGION")}.api.blizzard.com/data/wow/media/${kind}/${id}`);
   url.searchParams.set("namespace", staticNamespace(env));
   return url;
 }
@@ -363,23 +415,44 @@ function itemMediaUrl(env, id, href) {
   Les échecs ne bloquent rien : l'objet s'affiche alors sans icône.
 */
 async function fetchItemIcons(env, token, ids, hrefs = {}) {
+  return fetchIcons(env, token, "item", ids, hrefs);
+}
+
+/*
+  Version générale : kind = "item" (objets) ou "spell" (sorts, donc talents).
+  Icônes d'objets gardées dans KV ("icon:<id>"). Icônes de sorts gardées
+  dans le cache Cloudflare ("spellicon:<id>", voir cacheGet), gratuit et
+  sans limite d'écritures : un perso a vite une vingtaine de talents.
+*/
+async function fetchIcons(env, token, kind, ids, hrefs = {}) {
   const icons = {};
+  const useKv = kind === "item";
+  const key = (id) => (useKv ? `icon:${id}` : `spellicon:${id}`);
   await Promise.all(ids.map(async (id) => {
-    const key = `icon:${id}`;
-    const cached = env.ADDON_KV ? await env.ADDON_KV.get(key) : null;
+    const cached = useKv ? (env.ADDON_KV ? await env.ADDON_KV.get(key(id)) : null) : await cacheGet(env, key(id));
     if (cached != null) { icons[id] = cached || null; return; } // "" = pas d'icône connue
     try {
-      const response = await fetch(itemMediaUrl(env, id, hrefs[id]), { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(mediaUrl(env, kind, id, hrefs[id]), { headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) { icons[id] = null; return; } // on ne met pas l'échec en cache : on réessaiera
       const data = await response.json();
       const url = arr(data?.assets).find((a) => a.key === "icon")?.value ?? null;
       icons[id] = url;
-      if (env.ADDON_KV) await env.ADDON_KV.put(key, url ?? "", { expirationTtl: ICON_TTL_SECONDS });
+      if (useKv) { if (env.ADDON_KV) await env.ADDON_KV.put(key(id), url ?? "", { expirationTtl: ICON_TTL_SECONDS }); }
+      else await cachePut(env, key(id), url ?? "", ICON_TTL_SECONDS);
     } catch {
       icons[id] = null;
     }
   }));
   return icons;
+}
+
+// Ajoute le champ "icon" à chaque talent (icône du sort lié, API spell-media).
+async function addTalentIcons(env, token, talents) {
+  const all = arr(talents?.trees).flatMap((tr) => arr(tr.talents));
+  const ids = [...new Set(all.map((t) => t.spellId).filter((id) => Number.isInteger(id)))];
+  if (!ids.length) return;
+  const icons = await fetchIcons(env, token, "spell", ids);
+  for (const t of all) t.icon = icons[t.spellId] ?? null;
 }
 
 // Ajoute le champ "icon" à chaque objet équipé.
@@ -395,18 +468,33 @@ async function addItemIcons(env, token, equipment, rawEquipment) {
 
 /*
   Talents. Format Classic : specialization_groups[].specializations[] avec
-  specialization_name, spent_points et talents[]. Format Retail : on se
-  contente du nom de la spécialisation active.
+  specialization_name, spent_points et talents[]. Chaque talent porte un
+  "spell_tooltip" : le sort lié (son ID sert à trouver l'icône) et le texte
+  de l'infobulle du jeu (description, coût, portée, incantation, recharge).
+  Format Retail : on se contente du nom de la spécialisation active.
 */
+function simplifyTalent(t) {
+  const tt = t.spell_tooltip ?? {};
+  const talent = {
+    name: nameOf(t.talent) ?? nameOf(tt.spell) ?? "?",
+    rank: t.talent_rank ?? 1,
+    spellId: tt.spell?.id ?? null,
+    description: tt.description ?? null,
+    cost: text(tt.power_cost),
+    range: text(tt.range),
+    castTime: text(tt.cast_time),
+    cooldown: text(tt.cooldown),
+    icon: null, // ajoutée ensuite par addTalentIcons
+  };
+  return Object.fromEntries(Object.entries(talent).filter(([k, v]) => v != null || k === "icon"));
+}
+
 function simplifyTalents(s) {
   const group = arr(s?.specialization_groups).find((g) => g.is_active) ?? arr(s?.specialization_groups)[0];
   const trees = arr(group?.specializations).map((sp) => ({
     name: sp.specialization_name ?? nameOf(sp.specialization) ?? "?",
     points: sp.spent_points ?? 0,
-    talents: arr(sp.talents).map((t) => ({
-      name: nameOf(t.talent) ?? nameOf(t.spell_tooltip?.spell) ?? "?",
-      rank: t.talent_rank ?? 1,
-    })),
+    talents: arr(sp.talents).map(simplifyTalent),
   }));
   const best = trees.reduce((b, t) => (t.points > (b?.points ?? 0) ? t : b), null);
   return { trees, mainTree: best?.name ?? nameOf(s?.active_specialization) ?? null };
@@ -649,7 +737,10 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   const character = simplifyCharacter(raw, errors);
   // Nom complet (Battle.net peut ne renvoyer que le premier mot, voir fullCharacterName).
   if (character.identity) character.identity.name = fullCharacterName(slug, character.identity.name);
-  await addItemIcons(env, token, character.equipment, raw.equipment);
+  await Promise.all([
+    addItemIcons(env, token, character.equipment, raw.equipment),
+    addTalentIcons(env, token, character.talents),
+  ]);
   const body = JSON.stringify(character);
   // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
   const write = Promise.all([cachePut(env, cacheKey, body, CACHE_TTL_SECONDS), rememberKnown(env, character.identity?.name)]);

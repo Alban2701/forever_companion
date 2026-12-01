@@ -315,26 +315,50 @@ summary { cursor: pointer; color: var(--gold); }
   font-size: 0.75rem; color: var(--gold); background: rgba(0, 0, 0, 0.7);
 }
 
-/* Infobulle d'un objet, façon jeu : fond bleu nuit, bord gris clair */
-.pd-tip {
-  position: absolute; z-index: 3;
+/* Infobulle (objets et talents), façon jeu : fond bleu nuit, bord gris clair.
+   "position: fixed" : placée par rapport à l'écran (voir showTip dans app.js). */
+.fc-tip {
+  position: fixed; z-index: 50;
   width: max-content;
-  max-width: min(260px, calc(100% - var(--slot) - 24px));
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px); overflow: hidden;
   padding: 8px 10px;
   border-radius: 6px;
   border: 1px solid #b8b3a6;
-  background: rgba(8, 10, 22, 0.96);
+  background: rgba(8, 10, 22, 0.97);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 0.85rem; line-height: 1.35;
+  color: #fff;
   pointer-events: none;
 }
-.pd-tip p { margin: 0; }
+.fc-tip p { margin: 0; }
+.fc-tip .money { font-size: 0.85em; }
 .tip-name { font-weight: 600; font-size: 0.95rem; }
-.tip-row { display: flex; justify-content: space-between; gap: 12px; color: var(--q1); }
+.tip-row { display: flex; justify-content: space-between; gap: 16px; color: #fff; }
+.tip-white { color: #fff; }
+.tip-grey { color: #808080; }
+.tip-green { color: #1eff00; }
 .tip-ilvl { color: #ffd100; }
-.tip-enchant { color: var(--q2); }
-.pd-tip .id { display: block; margin-top: 4px; }
+.tip-desc { color: #ffd100; margin-top: 4px !important; }
+.tip-set { color: #ffd100; }
+.tip-set-item { color: #808080; padding-left: 10px; }
+.tip-set-item.on { color: #ffffa0; }
+.tip-flavor { color: #ffd100; margin-top: 4px !important; }
+.tip-gap { margin-top: 6px !important; }
+.tip-gap-sm { margin-top: 2px !important; }
+.fc-tip .id { display: block; margin-top: 4px; }
+.has-tip.active { outline: 1px solid var(--gold-dark); outline-offset: 1px; }
+.pd-slot.has-tip.active { outline: none; }
+
+/* Talents : petite icône avant le nom */
+.talent { cursor: pointer; border-radius: 6px; }
+.talent:focus-visible { outline: 2px solid var(--fel); outline-offset: 1px; }
+.talent-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.talent-icon { width: 22px; height: 22px; border-radius: 4px; border: 1px solid #4a3d2a; flex-shrink: 0; object-fit: cover; background: #120f0a; }
+img.talent-icon:not(.loaded) { visibility: hidden; }
+span.talent-icon.empty { display: inline-block; }
+@media (hover: hover) { .talent:hover { background: var(--bg-elev-2); } }
 
 /* Liste détaillée sous le mannequin */
 .sheet-doll .source { margin: 8px 0 0; }

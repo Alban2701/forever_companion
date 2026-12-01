@@ -348,8 +348,11 @@ la PWA réutilise ses affichages) :
 source: "battlenet", fetchedAt, lastLogin (secondes Unix)
 identity     { name, level, race, class, gender, faction, realm, guild{name}, title, achievementPoints, itemLevel }
 media        { avatar, inset, main, main-raw } URL des portraits et du rendu en pied
-equipment[]  { slot, slotId, id, name, quality, itemLevel, enchants[], icon }   icon = URL item-media (ou null)
-talents      { trees[{ name, points, talents[{ name, rank }] }], mainTree }
+equipment[]  { slot, slotId, id, name, quality, itemLevel, enchants[], icon, tooltip }   icon = URL item-media (ou null)
+             tooltip { binding, unique, slotName, subclass, weapon{damage, speed, dps}, armor, stats[{text, color, negated}],
+                       durability, requirements[], spells[{text, color}], set{name, items[], effects[]}, description, sellPrice }
+talents      { trees[{ name, points, talents[{ name, rank, spellId, description, cost, range, castTime, cooldown, icon }] }], mainTree }
+             icon = URL spell-media, gardée 30 jours dans le cache Cloudflare
 professions[]{ name, rank, maxRank, secondary }
 recipes      { "<métier>": { recipes[{ name, id }] } }
 quests[]     { id, title, state: "inProgress" }

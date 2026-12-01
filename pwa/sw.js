@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v12";
+const CACHE_VERSION = "fc-v13";
 // Cache à part pour les images Blizzard (icônes d'objets, rendu du personnage).
 const IMAGE_CACHE = "fc-images-v1";
 const IMAGE_HOSTS = ["render.worldofwarcraft.com", "render-eu.worldofwarcraft.com", "render-us.worldofwarcraft.com"];

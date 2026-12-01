@@ -449,11 +449,24 @@ function renderSheet(c) {
     el("div", { class: "bar fel" }, el("span", { style: `width:${Math.min(100, (xp / xpMax) * 100).toFixed(1)}%` })),
   ) : null;
 
+  /*
+    Talents : petite icône, nom et rang ; la description s'affiche au survol
+    (ou au toucher sur téléphone) grâce à addTip, comme pour les objets.
+  */
   const treeDetails = trees.filter((tr) => asArray(tr.talents).length).map((tr) =>
     el("details", {},
       el("summary", { text: `${tr.name ?? "Arbre"} (${num(tr.points)} pts)` }),
-      el("ul", { class: "list" }, asArray(tr.talents).map((ta) =>
-        el("li", {}, el("span", { text: ta.name ?? "?" }), el("span", { class: "qty", text: ta.maxRank ? `${num(ta.rank)}/${num(ta.maxRank)}` : `rang ${num(ta.rank)}` })))),
+      el("ul", { class: "list talent-list" }, asArray(tr.talents).map((raw) => {
+        const ta = talentWithDetails(raw);
+        const li = el("li", { class: "talent", tabindex: "0" },
+          el("span", { class: "talent-name" },
+            ta.icon ? remoteImg(ta.icon, { class: "talent-icon", width: 22, height: 22 }, () => el("span", { class: "talent-icon empty" }))
+              : el("span", { class: "talent-icon empty" }),
+            el("span", { text: ta.name ?? "?" })),
+          el("span", { class: "qty", text: ta.maxRank ? `${num(ta.rank)}/${num(ta.maxRank)}` : `rang ${num(ta.rank)}` }));
+        addTip(li, () => talentTipContent(ta), "below");
+        return li;
+      })),
     ));
 
   // Statistiques de combat (Battle.net uniquement).
@@ -685,87 +698,199 @@ function renderPaperdoll(c) {
   const bySlot = new Map(asArray(c.equipment).map((it) => [it.slot, it]));
   const column = (side) => el("div", { class: `pd-col pd-${side}` }, DOLL_LAYOUT[side].map((s) => slotNode(s, side, bySlot.get(s))));
   const doll = el("div", { class: "paperdoll" },
-    column("left"), modelNode(c), column("right"), column("bottom"),
-    el("div", { class: "pd-tip", role: "tooltip", hidden: "" }));
-  // "dataset" lit les attributs data-* : ici on retrouve l'objet d'un emplacement.
-  doll.itemFor = (btn) => bySlot.get(btn.dataset.slot);
-  setupPaperdoll(doll);
+    column("left"), modelNode(c), column("right"), column("bottom"));
+  // Chaque emplacement reçoit son infobulle ("dataset" lit les attributs data-*).
+  for (const btn of doll.querySelectorAll(".pd-slot")) {
+    addTip(btn, () => itemTipContent(btn.dataset.slot, bySlot.get(btn.dataset.slot)), btn.dataset.side === "bottom" ? "above" : btn.dataset.side === "left" ? "right" : "left");
+  }
   return doll;
 }
 
-// Contenu de l'infobulle, dans le style de celle du jeu.
-function tipContent(slot, item) {
-  if (!item) return [el("p", { class: "tip-name", text: SLOT_LABELS[slot] ?? slot }), el("p", { class: "muted small", text: "Emplacement vide" })];
-  const q = qualityOf(item);
+/* ======================================================================
+   Infobulles (objets et talents)
+   Une seule bulle pour toute la page, placée en "position: fixed" à côté
+   de l'élément visé. Comportement :
+   - souris : la bulle suit le survol ;
+   - toucher (téléphone) : un toucher sur un objet ou un talent ouvre sa
+     bulle ; un toucher n'importe où ailleurs la ferme, y compris sur le
+     même élément ; un toucher sur un autre objet ou talent ferme la
+     première bulle et ouvre la nouvelle ;
+   - clavier : la bulle s'ouvre sur l'élément qui a le focus.
+   Les écouteurs sont posés une seule fois sur document ("délégation
+   d'événements") : closest(".has-tip") retrouve l'élément visé.
+   ====================================================================== */
+
+/*
+  WeakMap : une table dont les clés sont des objets (ici des éléments HTML).
+  Quand un élément disparaît de la page, son entrée est oubliée toute seule.
+  Valeur : { content: fonction qui fabrique le contenu, side: côté préféré }.
+*/
+const tipTargets = new WeakMap();
+let tipEl = null;      // la bulle (créée au premier usage)
+let tipPinned = null;  // élément dont la bulle a été ouverte par un toucher ou un clic
+let tipShownFor = null;
+let tipShownAt = 0;    // moment de l'ouverture (ms)
+
+function addTip(target, content, side = "below") {
+  target.classList.add("has-tip");
+  tipTargets.set(target, { content, side });
+}
+
+function showTip(target) {
+  const entry = tipTargets.get(target);
+  if (!entry) return;
+  if (!tipEl) {
+    tipEl = el("div", { class: "fc-tip", role: "tooltip", hidden: "" });
+    document.body.append(tipEl);
+  }
+  tipEl.replaceChildren(...entry.content().flat(Infinity).filter(Boolean));
+  tipEl.hidden = false;
+  document.querySelectorAll(".has-tip.active").forEach((b) => b.classList.remove("active"));
+  target.classList.add("active");
+  tipShownFor = target;
+  tipShownAt = Date.now();
+
+  // Placement : du côté demandé, sinon de l'autre, et toujours dans l'écran.
+  const r = target.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const w = tipEl.offsetWidth, h = tipEl.offsetHeight, gap = 8, margin = 8;
+  let x, y;
+  const side = entry.side;
+  if (side === "right" || side === "left") {
+    const right = r.right + gap, left = r.left - gap - w;
+    const fitsRight = right + w <= vw - margin, fitsLeft = left >= margin;
+    if (side === "right" ? fitsRight || !fitsLeft : !fitsLeft && fitsRight) x = right; else x = left;
+    y = r.top;
+    // Ni à droite ni à gauche (petit écran) : en dessous de l'élément.
+    if (!fitsRight && !fitsLeft) { x = r.left + r.width / 2 - w / 2; y = r.bottom + gap; if (y + h > vh - margin) y = r.top - gap - h; }
+  } else {
+    x = r.left;
+    const below = r.bottom + gap, above = r.top - gap - h;
+    y = side === "above" ? (above >= margin ? above : below) : (below + h <= vh - margin ? below : above);
+  }
+  tipEl.style.left = `${Math.round(Math.max(margin, Math.min(x, vw - w - margin)))}px`;
+  tipEl.style.top = `${Math.round(Math.max(margin, Math.min(y, vh - h - margin)))}px`;
+}
+
+function hideTip() {
+  if (tipEl) tipEl.hidden = true;
+  tipPinned = null;
+  tipShownFor = null;
+  document.querySelectorAll(".has-tip.active").forEach((b) => b.classList.remove("active"));
+}
+
+function setupTips() {
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest(".has-tip");
+    // Un toucher ouvre ; le toucher suivant ferme, sauf s'il vise un autre élément.
+    if (target && target !== tipPinned) {
+      showTip(target);
+      tipPinned = target;
+    } else if (tipPinned || tipShownFor) {
+      hideTip();
+    }
+  });
+  // pointerType vaut "mouse", "touch" ou "pen" : le survol ne concerne que la souris.
+  document.addEventListener("pointerover", (e) => {
+    const target = e.target.closest?.(".has-tip");
+    if (target && e.pointerType === "mouse" && !tipPinned && target !== tipShownFor) showTip(target);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const target = e.target.closest?.(".has-tip");
+    // relatedTarget = l'élément vers lequel la souris part.
+    if (target && e.pointerType === "mouse" && !tipPinned && !target.contains(e.relatedTarget)) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const target = e.target.closest?.(".has-tip");
+    if (target && target.matches(":focus-visible")) showTip(target); // clavier seulement
+  });
+  document.addEventListener("focusout", (e) => {
+    if (!tipPinned && tipShownFor && tipShownFor.contains(e.target)) hideTip();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+  // Défilement, rotation, redimensionnement : la bulle serait mal placée.
+  // On ignore les défilements juste après l'ouverture : toucher un élément
+  // peut faire défiler la page de quelques pixels (focus), ce qui fermerait
+  // aussitôt la bulle.
+  window.addEventListener("scroll", () => { if (tipShownFor && Date.now() - tipShownAt > 400) hideTip(); }, { passive: true, capture: true });
+  window.addEventListener("resize", hideTip);
+}
+
+// Couleur venue de l'API, acceptée seulement si c'est bien "#rrggbb".
+const safeColor = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `color:${c}` : null);
+const tipLine = (cls, text, color) => (text ? el("p", { class: cls, text, style: safeColor(color) }) : null);
+const tipRow = (left, right, cls = "tip-row") => (left || right ? el("p", { class: cls }, el("span", { text: left ?? "" }), el("span", { text: right ?? "" })) : null);
+
+/*
+  Talent enrichi : si la liste vient de l'addon (sans description ni
+  icône), on reprend ces détails dans les données Battle.net, par nom.
+*/
+function talentWithDetails(ta) {
+  if (ta?.description && ta?.icon) return ta;
+  const fromApi = asArray(state.api?.talents?.trees).flatMap((tr) => asArray(tr.talents))
+    .find((x) => x?.name && x.name === ta?.name);
+  return fromApi ? { ...fromApi, ...withoutEmpty(ta) } : ta;
+}
+const withoutEmpty = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v != null && v !== ""));
+
+function talentTipContent(ta) {
+  const rank = ta.maxRank ? `Rang ${num(ta.rank)}/${num(ta.maxRank)}` : `Rang ${num(ta.rank)}`;
   return [
-    el("p", { class: `tip-name q${q}`, text: nameOf(item) }),
-    el("p", { class: "tip-row" }, el("span", { text: SLOT_LABELS[slot] ?? slot }), el("span", { class: "muted", text: QUALITY_NAMES[q] ?? "" })),
-    item.itemLevel ? el("p", { class: "tip-ilvl", text: `Niveau d'objet ${item.itemLevel}` }) : null,
-    ...asArray(item.enchants).map((e) => el("p", { class: "tip-enchant", text: e })),
-    item.id ? el("p", { class: "id", text: `#${item.id}` }) : null,
+    el("p", { class: "tip-name tip-white", text: ta.name ?? "?" }),
+    tipLine("tip-white", rank),
+    tipRow(ta.cost, ta.range),
+    tipRow(ta.castTime, ta.cooldown),
+    ta.description ? el("p", { class: "tip-desc", text: ta.description })
+      : el("p", { class: "muted small tip-gap", text: "Description disponible après une synchro Battle.net." }),
   ];
 }
 
-/*
-  Infobulle : survol à la souris (ordinateur), toucher ou clavier (téléphone).
-  Un toucher "épingle" l'infobulle ; toucher le même emplacement ou ailleurs
-  la referme. Les écouteurs sont posés sur le mannequin entier ("délégation
-  d'événements") : closest(".pd-slot") retrouve l'emplacement visé.
-*/
-let openDoll = null; // mannequin dont l'infobulle est ouverte (pour la fermer de l'extérieur)
+// Détails Battle.net d'un objet, même si l'équipement affiché vient de l'addon.
+function itemTooltipData(item) {
+  if (item?.tooltip && Object.keys(item.tooltip).length) return item.tooltip;
+  return asArray(state.api?.equipment).find((x) => x?.id != null && x.id === item?.id)?.tooltip ?? null;
+}
 
-function setupPaperdoll(doll) {
-  const tip = doll.querySelector(".pd-tip");
-  let pinned = null;
-
-  const show = (btn) => {
-    tip.replaceChildren(...tipContent(btn.dataset.slot, doll.itemFor(btn)).filter(Boolean));
-    tip.hidden = false;
-    doll.querySelectorAll(".pd-slot.active").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    // Position : à droite des emplacements de gauche, à gauche de ceux de
-    // droite, au-dessus de ceux du bas ; toujours à l'intérieur du mannequin.
-    const d = doll.getBoundingClientRect(), r = btn.getBoundingClientRect();
-    const w = tip.offsetWidth, h = tip.offsetHeight, gap = 6;
-    let x, y;
-    if (btn.dataset.side === "left") { x = r.right - d.left + gap; y = r.top - d.top; }
-    else if (btn.dataset.side === "right") { x = r.left - d.left - gap - w; y = r.top - d.top; }
-    else { x = r.left - d.left + r.width / 2 - w / 2; y = r.top - d.top - gap - h; }
-    tip.style.left = `${Math.max(0, Math.min(x, d.width - w))}px`;
-    tip.style.top = `${Math.max(0, Math.min(y, d.height - h))}px`;
-    openDoll = doll;
-  };
-  const hide = () => {
-    tip.hidden = true;
-    pinned = null;
-    doll.querySelectorAll(".pd-slot.active").forEach((b) => b.classList.remove("active"));
-  };
-  doll.hideTip = hide;
-
-  doll.addEventListener("click", (e) => {
-    const btn = e.target.closest(".pd-slot");
-    if (!btn) return hide();
-    if (pinned === btn) return hide();
-    show(btn);
-    pinned = btn;
-  });
-  // pointerType vaut "mouse", "touch" ou "pen" : le survol ne concerne que la souris.
-  doll.addEventListener("pointerover", (e) => {
-    const btn = e.target.closest(".pd-slot");
-    if (btn && e.pointerType === "mouse" && !pinned) show(btn);
-  });
-  doll.addEventListener("pointerout", (e) => {
-    const btn = e.target.closest(".pd-slot");
-    // relatedTarget = l'élément vers lequel la souris part.
-    if (btn && e.pointerType === "mouse" && !pinned && !btn.contains(e.relatedTarget)) hide();
-  });
-  doll.addEventListener("focusin", (e) => {
-    const btn = e.target.closest(".pd-slot");
-    if (btn && btn.matches(":focus-visible")) show(btn); // clavier seulement
-  });
-  doll.addEventListener("focusout", (e) => {
-    if (!doll.contains(e.relatedTarget)) hide();
-  });
+// Contenu de l'infobulle d'un objet, dans l'ordre de celle du jeu.
+function itemTipContent(slot, item) {
+  if (!item) return [el("p", { class: "tip-name", text: SLOT_LABELS[slot] ?? slot }), el("p", { class: "muted small", text: "Emplacement vide" })];
+  const q = qualityOf(item);
+  const t = itemTooltipData(item);
+  if (!t) {
+    return [
+      el("p", { class: `tip-name q${q}`, text: nameOf(item) }),
+      tipRow(SLOT_LABELS[slot] ?? slot, QUALITY_NAMES[q] ?? ""),
+      item.itemLevel ? tipLine("tip-ilvl", `Niveau d'objet ${item.itemLevel}`) : null,
+      asArray(item.enchants).map((e) => tipLine("tip-green", e)),
+      el("p", { class: "muted small tip-gap", text: "Stats et description après une synchro Battle.net." }),
+      item.id ? el("p", { class: "id", text: `#${item.id}` }) : null,
+    ];
+  }
+  const set = t.set;
+  return [
+    el("p", { class: `tip-name q${q}`, text: nameOf(item) }),
+    tipLine("tip-green", t.nameDescription),
+    tipLine("tip-white", t.binding),
+    tipLine("tip-white", t.unique),
+    tipRow(t.slotName ?? SLOT_LABELS[slot], t.subclass),
+    t.weapon ? tipRow(t.weapon.damage, t.weapon.speed) : null,
+    t.weapon ? tipLine("tip-white", t.weapon.dps) : null,
+    tipLine("tip-white", t.armor),
+    asArray(t.stats).map((st) => el("p", { class: st.negated ? "tip-grey" : "tip-white", text: st.text, style: st.negated ? null : safeColor(st.color) })),
+    asArray(item.enchants).map((e) => tipLine("tip-green", e)),
+    tipLine("tip-white", t.durability),
+    asArray(t.requirements).map((r) => tipLine("tip-white", r)),
+    item.itemLevel ? tipLine("tip-ilvl", `Niveau d'objet ${item.itemLevel}`) : null,
+    asArray(t.spells).map((sp) => tipLine("tip-green", sp.text, sp.color)),
+    set ? [
+      el("p", { class: "tip-set tip-gap", text: set.name ?? "Ensemble" }),
+      asArray(set.items).map((x) => el("p", { class: x.equipped ? "tip-set-item on" : "tip-set-item", text: x.name ?? "?" })),
+      asArray(set.effects).map((x) => el("p", { class: x.active ? "tip-green tip-gap-sm" : "tip-grey tip-gap-sm", text: x.text })),
+    ] : null,
+    t.description ? el("p", { class: "tip-flavor", text: `« ${t.description} »` }) : null,
+    typeof t.sellPrice === "number" && t.sellPrice > 0 ? el("p", { class: "tip-white" }, "Prix de vente : ", formatMoney(t.sellPrice)) : null,
+    item.id ? el("p", { class: "id", text: `#${item.id}` }) : null,
+  ];
 }
 
 // Liste détaillée (texte) de l'équipement, repliée sous le mannequin.
@@ -1697,11 +1822,8 @@ function setupUi() {
   setupRevealButtons();
   setupWelcome();
 
-  // Toucher ailleurs que sur le mannequin, ou Échap : on ferme l'infobulle d'équipement.
-  document.addEventListener("click", (e) => { if (openDoll && !openDoll.contains(e.target)) openDoll.hideTip(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openDoll) openDoll.hideTip(); });
-  // Rotation du téléphone ou fenêtre redimensionnée : l'infobulle serait mal placée.
-  window.addEventListener("resize", () => openDoll?.hideTip());
+  // Infobulles des objets et des talents (voir setupTips).
+  setupTips();
   $("inv-search").addEventListener("input", () => renderInventory(currentCharacter().character));
 
   // Bouton "Installer" (Chrome, Edge, Android). Sur iPhone : Partager > Sur l'écran d'accueil.
