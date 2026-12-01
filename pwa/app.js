@@ -41,6 +41,7 @@ const state = {
   api: null,         // données Battle.net (voir relay/worker.js, simplifyCharacter)
   lastSync: null,    // date (ms) de la dernière synchro réussie
   selected: null,    // clé "Nom-Royaume" du personnage affiché
+  icons: {},         // { idObjet: adresse de l'icône } : mémorisé pour les objets venus de l'addon
 };
 
 const Sync = window.ForeverSync;
@@ -214,7 +215,7 @@ function save() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       db: state.db, fileName: state.fileName, loadedAt: state.loadedAt, selected: state.selected,
-      addonUploadedAt: state.addonUploadedAt, api: state.api, lastSync: state.lastSync,
+      addonUploadedAt: state.addonUploadedAt, api: state.api, lastSync: state.lastSync, icons: state.icons,
     }));
   } catch (err) {
     console.warn("Sauvegarde locale impossible", err);
@@ -225,6 +226,7 @@ function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
     if (saved?.db?.characters || saved?.api) Object.assign(state, saved);
+    if (!state.icons || typeof state.icons !== "object") state.icons = {};
   } catch (err) {
     console.warn("Données mémorisées illisibles, ignorées", err);
   }
@@ -232,7 +234,7 @@ function restore() {
 
 function clearSaved() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* rien à faire */ }
-  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null });
+  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null, icons: {} });
   render();
   showMessage("Données mémorisées effacées.");
 }
@@ -296,7 +298,6 @@ function render() {
   $("meta").textContent = parts.join(" · ");
 
   renderSheet(c);
-  renderEquipment(c);
   renderInventory(c);
   renderProfessions(c);
   renderQuests(c);
@@ -370,14 +371,243 @@ function renderSheet(c) {
     avatar.addEventListener("error", () => avatar.remove());
   }
 
+  /*
+    Mise en page : le mannequin (rendu + équipement) puis les infos.
+    Sur un écran large, le CSS les place côte à côte (voir .sheet-layout).
+  */
   fill("sheet",
     sourceLine("identity"),
     el("div", { class: "hero" }, avatar, el("div", {},
       el("p", { class: "hero-name", text: id.name ?? "Personnage" }),
       id.title ? el("p", { class: "hero-title", text: id.title }) : null,
       el("p", { class: "hero-sub", text: `Niveau ${id.level ?? "?"} · ${id.race ?? "?"} · ${id.class ?? "?"}${id.realm ? ` · ${id.realm}` : ""}` }))),
-    stats, xpBlock, treeDetails, combatStats,
+    el("div", { class: "sheet-layout" },
+      el("div", { class: "sheet-doll" }, renderPaperdoll(c),
+        // Source de l'équipement, seulement si elle diffère de celle de la fiche.
+        currentSources.equipment?.from !== currentSources.identity?.from ? sourceLine("equipment") : null,
+        equipmentList(c)),
+      el("div", { class: "sheet-info" }, stats, xpBlock, treeDetails, combatStats)),
   );
+  ensureIcons(c);
+}
+
+/* ======================================================================
+   Mannequin : rendu du personnage entouré de son équipement,
+   disposé comme la fenêtre Personnage du jeu :
+     colonne gauche : tête, cou, épaules, dos, torse, chemise, tabard, poignets
+     colonne droite : mains, taille, jambes, pieds, 2 anneaux, 2 bijoux
+     en bas         : main droite, main gauche, distance
+   Images : uniquement celles de l'API officielle Blizzard (character-media
+   pour le personnage, item-media pour les icônes), rien d'autre.
+   ====================================================================== */
+
+const DOLL_LAYOUT = {
+  left: ["HeadSlot", "NeckSlot", "ShoulderSlot", "BackSlot", "ChestSlot", "ShirtSlot", "TabardSlot", "WristSlot"],
+  right: ["HandsSlot", "WaistSlot", "LegsSlot", "FeetSlot", "Finger0Slot", "Finger1Slot", "Trinket0Slot", "Trinket1Slot"],
+  bottom: ["MainHandSlot", "SecondaryHandSlot", "RangedSlot"],
+};
+// Texte court affiché dans un emplacement vide (le jeu y dessine une silhouette grise).
+const SLOT_SHORT = {
+  HeadSlot: "Tête", NeckSlot: "Cou", ShoulderSlot: "Ép.", BackSlot: "Dos", ChestSlot: "Torse",
+  ShirtSlot: "Chem.", TabardSlot: "Tab.", WristSlot: "Poig.", HandsSlot: "Mains", WaistSlot: "Taille",
+  LegsSlot: "Jamb.", FeetSlot: "Pieds", Finger0Slot: "Doigt", Finger1Slot: "Doigt", Trinket0Slot: "Bijou",
+  Trinket1Slot: "Bijou", MainHandSlot: "M. dr.", SecondaryHandSlot: "M. g.", RangedSlot: "Dist.",
+};
+const QUALITY_NAMES = ["Médiocre", "Commun", "Peu commun", "Rare", "Épique", "Légendaire"];
+
+// Icône d'un objet : fournie par Battle.net, sinon mémorisée lors d'une synchro précédente.
+const iconFor = (item) => item?.icon ?? (item?.id != null ? state.icons[item.id] : null) ?? null;
+
+/*
+  Image distante (Blizzard) : invisible tant qu'elle n'est pas chargée,
+  remplacée par "fallback" si elle échoue (hors ligne par exemple).
+*/
+function remoteImg(src, props, fallback = null) {
+  const img = el("img", { src, alt: "", referrerpolicy: "no-referrer", decoding: "async", ...props });
+  img.addEventListener("load", () => img.classList.add("loaded"));
+  img.addEventListener("error", () => (fallback ? img.replaceWith(fallback()) : img.remove()));
+  return img;
+}
+
+// Silhouette dessinée à la main (aucun fichier du jeu), affichée sans rendu Battle.net.
+function silhouette() {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 200");
+  svg.setAttribute("class", "pd-silhouette");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M50 18a14 14 0 1 1 0 28a14 14 0 1 1 0-28zM30 52h40l10 6 6 52-9 2-7-40v46l4 66h-13l-5-56h-12l-5 56H31l4-66V72l-7 40-9-2 6-52z");
+  svg.append(path);
+  return svg;
+}
+
+/*
+  Rendu du personnage (API character-media). Selon la version de l'API,
+  on reçoit "main-raw" (personnage seul, fond transparent), "main" (avec
+  décor), "inset" (buste) ou seulement "avatar" (petit portrait).
+  On prend le plus grand disponible.
+*/
+function modelNode(c) {
+  const m = c.media ?? {};
+  const pick = [["main-raw", "raw"], ["main", "main"], ["inset", "inset"]].find(([k]) => m[k]);
+  const placeholder = () => el("div", { class: "pd-placeholder" }, silhouette(),
+    el("p", { class: "muted small", text: state.api ? "Rendu indisponible pour ce personnage." : "Le rendu du personnage arrive avec la synchro Battle.net." }));
+  const ilvl = c.identity?.itemLevel ? el("p", { class: "pd-ilvl", text: `Niveau d'objet ${c.identity.itemLevel}` }) : null;
+  return el("div", { class: "pd-model" },
+    pick ? remoteImg(m[pick[0]], { class: `pd-render ${pick[1]}`, alt: `Rendu de ${c.identity?.name ?? "personnage"}` }, placeholder) : placeholder(),
+    ilvl);
+}
+
+function slotNode(slot, side, item) {
+  const label = SLOT_LABELS[slot] ?? slot;
+  const icon = iconFor(item);
+  const short = () => el("span", { class: "pd-short", text: SLOT_SHORT[slot] ?? "?" });
+  return el("button", {
+    type: "button",
+    class: `pd-slot ${item ? `filled q${qualityOf(item)}` : "empty"}`,
+    "data-slot": slot, "data-side": side,
+    "aria-label": item ? `${label} : ${nameOf(item)}` : `${label} : vide`,
+  }, icon ? remoteImg(icon, { class: "pd-icon", width: 56, height: 56 }, short) : short());
+}
+
+function renderPaperdoll(c) {
+  // Map : un dictionnaire clé -> valeur, ici emplacement -> objet porté.
+  const bySlot = new Map(asArray(c.equipment).map((it) => [it.slot, it]));
+  const column = (side) => el("div", { class: `pd-col pd-${side}` }, DOLL_LAYOUT[side].map((s) => slotNode(s, side, bySlot.get(s))));
+  const doll = el("div", { class: "paperdoll" },
+    column("left"), modelNode(c), column("right"), column("bottom"),
+    el("div", { class: "pd-tip", role: "tooltip", hidden: "" }));
+  // "dataset" lit les attributs data-* : ici on retrouve l'objet d'un emplacement.
+  doll.itemFor = (btn) => bySlot.get(btn.dataset.slot);
+  setupPaperdoll(doll);
+  return doll;
+}
+
+// Contenu de l'infobulle, dans le style de celle du jeu.
+function tipContent(slot, item) {
+  if (!item) return [el("p", { class: "tip-name", text: SLOT_LABELS[slot] ?? slot }), el("p", { class: "muted small", text: "Emplacement vide" })];
+  const q = qualityOf(item);
+  return [
+    el("p", { class: `tip-name q${q}`, text: nameOf(item) }),
+    el("p", { class: "tip-row" }, el("span", { text: SLOT_LABELS[slot] ?? slot }), el("span", { class: "muted", text: QUALITY_NAMES[q] ?? "" })),
+    item.itemLevel ? el("p", { class: "tip-ilvl", text: `Niveau d'objet ${item.itemLevel}` }) : null,
+    ...asArray(item.enchants).map((e) => el("p", { class: "tip-enchant", text: e })),
+    item.id ? el("p", { class: "id", text: `#${item.id}` }) : null,
+  ];
+}
+
+/*
+  Infobulle : survol à la souris (ordinateur), toucher ou clavier (téléphone).
+  Un toucher "épingle" l'infobulle ; toucher le même emplacement ou ailleurs
+  la referme. Les écouteurs sont posés sur le mannequin entier ("délégation
+  d'événements") : closest(".pd-slot") retrouve l'emplacement visé.
+*/
+let openDoll = null; // mannequin dont l'infobulle est ouverte (pour la fermer de l'extérieur)
+
+function setupPaperdoll(doll) {
+  const tip = doll.querySelector(".pd-tip");
+  let pinned = null;
+
+  const show = (btn) => {
+    tip.replaceChildren(...tipContent(btn.dataset.slot, doll.itemFor(btn)).filter(Boolean));
+    tip.hidden = false;
+    doll.querySelectorAll(".pd-slot.active").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    // Position : à droite des emplacements de gauche, à gauche de ceux de
+    // droite, au-dessus de ceux du bas ; toujours à l'intérieur du mannequin.
+    const d = doll.getBoundingClientRect(), r = btn.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight, gap = 6;
+    let x, y;
+    if (btn.dataset.side === "left") { x = r.right - d.left + gap; y = r.top - d.top; }
+    else if (btn.dataset.side === "right") { x = r.left - d.left - gap - w; y = r.top - d.top; }
+    else { x = r.left - d.left + r.width / 2 - w / 2; y = r.top - d.top - gap - h; }
+    tip.style.left = `${Math.max(0, Math.min(x, d.width - w))}px`;
+    tip.style.top = `${Math.max(0, Math.min(y, d.height - h))}px`;
+    openDoll = doll;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    pinned = null;
+    doll.querySelectorAll(".pd-slot.active").forEach((b) => b.classList.remove("active"));
+  };
+  doll.hideTip = hide;
+
+  doll.addEventListener("click", (e) => {
+    const btn = e.target.closest(".pd-slot");
+    if (!btn) return hide();
+    if (pinned === btn) return hide();
+    show(btn);
+    pinned = btn;
+  });
+  // pointerType vaut "mouse", "touch" ou "pen" : le survol ne concerne que la souris.
+  doll.addEventListener("pointerover", (e) => {
+    const btn = e.target.closest(".pd-slot");
+    if (btn && e.pointerType === "mouse" && !pinned) show(btn);
+  });
+  doll.addEventListener("pointerout", (e) => {
+    const btn = e.target.closest(".pd-slot");
+    // relatedTarget = l'élément vers lequel la souris part.
+    if (btn && e.pointerType === "mouse" && !pinned && !btn.contains(e.relatedTarget)) hide();
+  });
+  doll.addEventListener("focusin", (e) => {
+    const btn = e.target.closest(".pd-slot");
+    if (btn && btn.matches(":focus-visible")) show(btn); // clavier seulement
+  });
+  doll.addEventListener("focusout", (e) => {
+    if (!doll.contains(e.relatedTarget)) hide();
+  });
+}
+
+// Liste détaillée (texte) de l'équipement, repliée sous le mannequin.
+function equipmentList(c) {
+  const items = asArray(c.equipment);
+  if (!items.length) return el("p", { class: "empty", text: "Aucun équipement exporté." });
+  const sorted = [...items].sort((a, b) => num(a.slotId) - num(b.slotId));
+  return el("details", { class: "equip-details" },
+    el("summary", { text: `Liste de l'équipement (${items.length})` }),
+    el("ul", { class: "list" }, sorted.map((it) => {
+      const icon = iconFor(it);
+      return el("li", {},
+        el("span", { class: "label" }, SLOT_LABELS[it.slot] ?? it.slot ?? "?"),
+        el("span", { class: "value equip-value" },
+          icon ? remoteImg(icon, { class: "mini-icon", width: 20, height: 20 }) : null,
+          itemNode(it)));
+    })));
+}
+
+/*
+  Icônes manquantes : quand l'équipement affiché vient de l'addon, ses
+  objets n'ont pas d'icône. On les demande au relais (une seule fois par
+  objet et par session), on les mémorise, puis on redessine la fiche.
+*/
+const iconRequested = new Set();
+let iconsLoading = false;
+
+async function ensureIcons(c) {
+  const settings = Sync.loadSettings();
+  if (iconsLoading || !Sync.isConfigured(settings) || !navigator.onLine) return;
+  const missing = [...new Set(asArray(c.equipment).filter((it) => it?.id && !iconFor(it) && !iconRequested.has(it.id)).map((it) => it.id))];
+  if (!missing.length) return;
+  missing.forEach((id) => iconRequested.add(id));
+  iconsLoading = true;
+  try {
+    const icons = await Sync.fetchIcons(settings, missing);
+    const found = Object.entries(icons).filter(([, url]) => typeof url === "string");
+    if (!found.length) return;
+    for (const [id, url] of found) state.icons[id] = url;
+    save();
+    renderSheet(currentCharacter().character);
+  } catch (err) {
+    console.warn("Icônes indisponibles", err); // pas grave : les emplacements restent sans image
+  } finally {
+    iconsLoading = false;
+  }
+}
+
+// Garde les icônes renvoyées par Battle.net, pour les réutiliser avec l'équipement de l'addon.
+function rememberIcons(equipment) {
+  for (const it of asArray(equipment)) if (it?.id && typeof it.icon === "string") state.icons[it.id] = it.icon;
 }
 
 function itemNode(item) {
@@ -385,14 +615,6 @@ function itemNode(item) {
     el("span", { class: `q${qualityOf(item)}`, text: nameOf(item) }),
     item?.itemLevel ? el("span", { class: "id", text: ` niv. ${item.itemLevel}` }) : null,
     item?.id ? el("span", { class: "id", text: ` #${item.id}` }) : null);
-}
-
-function renderEquipment(c) {
-  const items = asArray(c.equipment);
-  if (!items.length) return fill("equipment", el("p", { class: "empty", text: "Aucun équipement exporté." }));
-  items.sort((a, b) => num(a.slotId) - num(b.slotId));
-  fill("equipment", sourceLine("equipment"), el("ul", { class: "list" }, items.map((it) =>
-    el("li", {}, el("span", { class: "label", text: SLOT_LABELS[it.slot] ?? it.slot ?? "?" }), el("span", { class: "value" }, itemNode(it))))));
 }
 
 function renderInventory(c) {
@@ -607,6 +829,7 @@ async function syncNow({ auto = false, fresh = false } = {}) {
     if (result.addon) addonMissing = false;
     if (result.api) {
       state.api = result.api;
+      rememberIcons(result.api.equipment);
       const missing = Object.keys(result.api.errors ?? {});
       notes.push(`Battle.net OK${missing.length ? ` (sections manquantes : ${missing.join(", ")})` : ""}`);
     } else if (result.apiError) {
@@ -819,6 +1042,12 @@ function setupUi() {
   $("demo-btn").addEventListener("click", loadDemo);
   $("clear-btn").addEventListener("click", clearSaved);
   $("char-select").addEventListener("change", (e) => { state.selected = e.target.value; save(); render(); });
+
+  // Toucher ailleurs que sur le mannequin, ou Échap : on ferme l'infobulle d'équipement.
+  document.addEventListener("click", (e) => { if (openDoll && !openDoll.contains(e.target)) openDoll.hideTip(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openDoll) openDoll.hideTip(); });
+  // Rotation du téléphone ou fenêtre redimensionnée : l'infobulle serait mal placée.
+  window.addEventListener("resize", () => openDoll?.hideTip());
   $("inv-search").addEventListener("input", () => renderInventory(currentCharacter().character));
 
   // Bouton "Installer" (Chrome, Edge, Android). Sur iPhone : Partager > Sur l'écran d'accueil.

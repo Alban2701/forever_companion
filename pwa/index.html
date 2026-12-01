@@ -54,8 +54,7 @@
 
       <div class="tabs-bar"><!-- bande collante opaque ; les onglets défilent dedans -->
       <nav class="tabs" aria-label="Sections">
-        <a href="#sheet">Fiche</a>
-        <a href="#equipment">Équipement</a>
+        <a href="#sheet">Fiche et équipement</a>
         <a href="#inventory">Inventaire</a>
         <a href="#professions">Métiers</a>
         <a href="#quests">Quêtes</a>
@@ -65,8 +64,8 @@
       </div>
 
       <div class="grid">
-        <section id="sheet" class="card"><h2>Fiche personnage</h2><div class="card-body"></div></section>
-        <section id="equipment" class="card"><h2>Équipement</h2><div class="card-body"></div></section>
+        <!-- La fiche contient le mannequin (rendu + équipement) : elle prend toute la largeur sur ordinateur -->
+        <section id="sheet" class="card card-wide"><h2>Fiche personnage</h2><div class="card-body"></div></section>
         <section id="inventory" class="card">
           <h2>Inventaire</h2>
           <input id="inv-search" class="search" type="search" placeholder="Filtrer (nom ou ID)…" aria-label="Filtrer l'inventaire">

@@ -226,6 +226,135 @@ summary { cursor: pointer; color: var(--gold); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .footer { text-align: center; margin: 24px 0 8px; }
 
+/* ---------- Mannequin : rendu + équipement (fenêtre Personnage) ----------
+   Mobile d'abord : deux colonnes de 8 emplacements autour du rendu, les
+   3 armes en dessous. --slot = taille d'un emplacement (44 px minimum,
+   taille conseillée pour un doigt). */
+.sheet-layout { display: grid; gap: 14px; }
+/*
+  "Container query" : la fiche se met en deux colonnes selon SA largeur,
+  et non celle de l'écran. container-type déclare l'élément comme
+  conteneur ; @container (min-width) s'applique ensuite à ses enfants.
+*/
+#sheet .card-body { container-type: inline-size; }
+@container (min-width: 680px) {
+  .sheet-layout { grid-template-columns: minmax(0, 460px) minmax(0, 1fr); align-items: start; gap: 24px; }
+}
+
+.paperdoll {
+  --slot: 44px;
+  --slot-gap: 6px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--slot) minmax(0, 1fr) var(--slot);
+  gap: var(--slot-gap) 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #17130d, #0c0a07);
+  touch-action: manipulation; /* pas de délai ni de zoom au double toucher */
+}
+.pd-col { display: flex; flex-direction: column; gap: var(--slot-gap); }
+.pd-bottom { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 10px; padding-top: 2px; }
+
+.pd-slot {
+  position: relative;
+  width: var(--slot); height: var(--slot);
+  padding: 0; overflow: hidden;
+  border-radius: 6px;
+  border: 2px solid #4a3d2a;
+  background: radial-gradient(circle at 50% 35%, #2b241a, #120f0a);
+  color: var(--muted);
+  cursor: pointer;
+  /* Biseau intérieur, comme les cases du jeu */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.8), inset 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+/* Bordure à la couleur de la qualité de l'objet, comme dans le jeu */
+.pd-slot.filled.q0 { border-color: var(--q0); }
+.pd-slot.filled.q1 { border-color: #8a857a; } /* commun : blanc trop vif en bordure */
+.pd-slot.filled.q2 { border-color: var(--q2); }
+.pd-slot.filled.q3 { border-color: var(--q3); }
+.pd-slot.filled.q4 { border-color: var(--q4); }
+.pd-slot.filled.q5 { border-color: var(--q5); }
+.pd-slot.filled .pd-short { color: var(--text); }
+.pd-slot.empty { border-style: dashed; opacity: 0.75; }
+.pd-slot.active, .pd-slot:hover { box-shadow: 0 0 0 2px var(--gold), 0 0 10px rgba(226, 191, 107, 0.5); }
+.pd-slot:focus-visible { outline: 2px solid var(--fel); outline-offset: 2px; }
+.pd-icon { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; }
+.pd-icon.loaded { opacity: 1; }
+.pd-short { display: grid; place-items: center; width: 100%; height: 100%; font-size: 0.6rem; line-height: 1.1; text-align: center; padding: 2px; }
+.pd-slot.filled .pd-short { font-weight: bold; }
+
+/* Rendu du personnage, au centre */
+.pd-model {
+  position: relative;
+  min-height: 0; min-width: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 85%, rgba(154, 217, 74, 0.16), transparent 55%),
+    radial-gradient(ellipse at 50% 20%, rgba(226, 191, 107, 0.10), transparent 60%),
+    #0a0806;
+  border: 1px solid #2c2418;
+}
+.pd-render {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: 50% 30%;
+  opacity: 0; transition: opacity 0.3s;
+}
+.pd-render.loaded { opacity: 1; }
+/* Rendu sans décor : on le montre en entier, posé en bas */
+.pd-render.raw { object-fit: contain; object-position: 50% 100%; }
+.pd-render.inset { object-position: 50% 0; }
+.pd-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; text-align: center; }
+.pd-placeholder p { margin: 0; }
+.pd-silhouette { width: 45%; max-height: 70%; fill: #2b241a; stroke: #4a3d2a; stroke-width: 1; }
+.pd-ilvl {
+  position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%);
+  margin: 0; padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+  font-size: 0.75rem; color: var(--gold); background: rgba(0, 0, 0, 0.7);
+}
+
+/* Infobulle d'un objet, façon jeu : fond bleu nuit, bord gris clair */
+.pd-tip {
+  position: absolute; z-index: 3;
+  width: max-content;
+  max-width: min(260px, calc(100% - var(--slot) - 24px));
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #b8b3a6;
+  background: rgba(8, 10, 22, 0.96);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 0.85rem; line-height: 1.35;
+  pointer-events: none;
+}
+.pd-tip p { margin: 0; }
+.tip-name { font-weight: 600; font-size: 0.95rem; }
+.tip-row { display: flex; justify-content: space-between; gap: 12px; color: var(--q1); }
+.tip-ilvl { color: #ffd100; }
+.tip-enchant { color: var(--q2); }
+.pd-tip .id { display: block; margin-top: 4px; }
+
+/* Liste détaillée sous le mannequin */
+.sheet-doll .source { margin: 8px 0 0; }
+.equip-details { margin-top: 6px; }
+.equip-value { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.mini-icon { border-radius: 3px; border: 1px solid var(--border); flex-shrink: 0; }
+.mini-icon:not(.loaded) { visibility: hidden; }
+.sheet-info > :first-child { margin-top: 0; }
+
+/* Téléphones étroits (≤ 360 px) : emplacements un peu plus serrés */
+@media (max-width: 360px) {
+  .paperdoll { --slot: 40px; --slot-gap: 5px; padding: 6px; gap: var(--slot-gap) 6px; }
+}
+/* Fiche assez large (tablette, ordinateur) : emplacements plus grands */
+@container (min-width: 440px) {
+  .paperdoll { --slot: 50px; --slot-gap: 7px; padding: 12px; gap: var(--slot-gap) 12px; }
+  .pd-short { font-size: 0.68rem; }
+}
+
 /* ---------- Écrans plus larges ---------- */
 @media (min-width: 720px) {
   .grid { grid-template-columns: 1fr 1fr; }
@@ -234,7 +363,6 @@ summary { cursor: pointer; color: var(--gold); }
 }
 @media (min-width: 1024px) {
   .grid { grid-template-columns: repeat(3, 1fr); }
-  #sheet { grid-column: span 1; }
   #inventory { grid-row: span 2; }
 }
 
@@ -281,9 +409,9 @@ button, a, label, summary { -webkit-tap-highlight-color: transparent; }
   .toolbar { margin-top: 8px; }
   .char-picker, .char-picker select { width: 100%; }
 
-  /* Équipement : emplacement au-dessus, objet en dessous */
-  #equipment .list li { flex-direction: column; align-items: flex-start; gap: 0; }
-  #equipment .list .value { text-align: left; }
+  /* Liste de l'équipement : emplacement au-dessus, objet en dessous */
+  .equip-details .list li { flex-direction: column; align-items: flex-start; gap: 0; }
+  .equip-details .list .value { text-align: left; justify-content: flex-start; }
 
   /* Fiche : colonne des libellés plus étroite */
   .stats { gap: 4px 10px; font-size: 0.95rem; }

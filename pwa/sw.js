@@ -15,7 +15,11 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v5";
+const CACHE_VERSION = "fc-v6";
+// Cache à part pour les images Blizzard (icônes d'objets, rendu du personnage).
+const IMAGE_CACHE = "fc-images-v1";
+const IMAGE_HOSTS = ["render.worldofwarcraft.com", "render-eu.worldofwarcraft.com", "render-us.worldofwarcraft.com"];
+const MAX_IMAGES = 300;
 
 const APP_SHELL = [
   "./",
@@ -45,7 +49,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION && k !== IMAGE_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -58,6 +62,10 @@ self.addEventListener("activate", (event) => {
 // localStorage, ce qui suffit pour le hors ligne.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
+  if (request.method === "GET" && IMAGE_HOSTS.includes(new URL(request.url).hostname)) {
+    event.respondWith(cachedImage(request));
+    return;
+  }
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 
   event.respondWith(
@@ -73,3 +81,29 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+
+/*
+  Images Blizzard : "cache puis réseau en arrière-plan" (stale-while-revalidate).
+  On répond tout de suite avec la copie gardée (l'appli marche hors ligne),
+  et on la remplace par la version du réseau pour la prochaine fois.
+  Ces images viennent d'un autre site : la réponse est "opaque" (illisible
+  par le code, status 0), mais elle s'affiche quand même dans un <img>.
+  On garde au plus MAX_IMAGES images (les plus anciennes sont supprimées).
+*/
+async function cachedImage(request) {
+  const cache = await caches.open(IMAGE_CACHE);
+  const cached = await cache.match(request);
+  const network = fetch(request).then(async (response) => {
+    if (response.ok || response.type === "opaque") {
+      await cache.put(request, response.clone());
+      const keys = await cache.keys();
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_IMAGES))) await cache.delete(old);
+    }
+    return response;
+  });
+  if (cached) {
+    network.catch(() => {}); // hors ligne : on garde la copie, sans erreur
+    return cached;
+  }
+  return network;
+}

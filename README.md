@@ -225,7 +225,8 @@ vert (OK) ou en rouge (ÉCHEC).
 - [ ] « Voir un exemple » affiche le personnage fictif.
 - [ ] Glissez votre vrai fichier sur la zone : message « Fichier chargé ».
 - [ ] Fiche : nom, niveau 16, Orc, Démoniste, zone, or, répartition des talents.
-- [ ] Équipement : chaque emplacement porté, couleur selon la qualité.
+- [ ] Fiche : mannequin façon fenêtre Personnage (8 emplacements à gauche, 8 à droite, armes en bas), bordure à la couleur de la qualité ; toucher (ou survoler) un emplacement affiche l'infobulle de l'objet.
+- [ ] Après une synchro Battle.net : rendu du personnage au centre et icônes des objets (API officielle). Sans synchro : silhouette et noms d'emplacements.
 - [ ] Inventaire : quantités regroupées, le filtre « herbe » ou un ID fonctionne.
 - [ ] Métiers : Herboristerie et Alchimie avec leur niveau ; recettes si la fenêtre a été ouverte.
 - [ ] Quêtes : groupées par zone, état « en cours » / « terminée », objectifs.

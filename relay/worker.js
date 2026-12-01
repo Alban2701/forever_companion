@@ -14,6 +14,7 @@
     GET  /api/health                  vérifie la configuration (sans rien révéler)
     GET  /api/character/<nom>         données Battle.net simplifiées (cache 10 min)
          ?fresh=1   ignore le cache   ?raw=1   renvoie les réponses brutes (débogage)
+    GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours)
     GET  /api/addon                   dernier ForeverCompanion.lua reçu (texte)
     PUT  /api/addon                   envoie un nouveau ForeverCompanion.lua (script PC)
 
@@ -27,6 +28,8 @@
                 BNET_REGION         (facultatif) "eu" par défaut
                 BNET_NAMESPACE      (facultatif) "profile-forever-eu" par défaut
                 BNET_LOCALE         (facultatif) "fr_FR" par défaut
+                BNET_STATIC_NAMESPACE (facultatif) "static-forever-eu" par défaut (déduit de
+                                    BNET_NAMESPACE) : données fixes du jeu, dont les icônes
                 CHARACTER_PATH      (facultatif) "/profile/wow/character/{slug}" par défaut
     Liaison KV : ADDON_KV  (un espace de stockage clé/valeur Workers KV)
 
@@ -53,6 +56,8 @@ const DEFAULTS = {
 const CACHE_TTL_SECONDS = 600;        // 10 minutes de cache pour l'API
 const MAX_ADDON_BYTES = 5 * 1024 * 1024; // 5 Mo maximum pour ForeverCompanion.lua
 const ADDON_KEY = "addon:savedvariables";
+const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ainsi dire jamais
+const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
 
 // Sous-ressources demandées à l'API pour un personnage.
 // "" = la fiche principale (/profile/wow/character/<slug>).
@@ -75,6 +80,10 @@ const SECTIONS = {
 
 // Lit une option de configuration, avec valeur par défaut.
 const conf = (env, key) => (env[key] ?? DEFAULTS[key] ?? "").toString().trim();
+
+// Namespace "static" (données du jeu : objets, icônes...). Par défaut, celui
+// du profil avec "static-" à la place de "profile-" : profile-forever-eu -> static-forever-eu.
+const staticNamespace = (env) => conf(env, "BNET_STATIC_NAMESPACE") || conf(env, "BNET_NAMESPACE").replace(/^profile-/, "static-");
 
 // "a, b ,c" -> ["a", "b", "c"]
 const list = (text) => (text || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -225,7 +234,7 @@ async function fetchCharacterRaw(env, slug) {
     }
     throw new HttpError(502, `Battle.net indisponible (${errors.profile}).`);
   }
-  return { raw, errors };
+  return { raw, errors, token };
 }
 
 /* ======================================================================
@@ -280,8 +289,66 @@ function simplifyEquipment(e) {
       quality: QUALITY[it.quality?.type] ?? 1,
       itemLevel: it.level?.value ?? null,
       enchants: arr(it.enchantments).map((x) => x.display_string).filter(Boolean),
+      // Adresse de l'icône (item-media) : ajoutée ensuite par addItemIcons.
+      icon: null,
     };
   });
+}
+
+/* ======================================================================
+   Icônes des objets (API "item-media")
+   L'API d'équipement ne donne pas directement l'image : chaque objet porte
+   un lien vers /data/wow/media/item/<id>, qui renvoie
+   { assets: [{ key: "icon", value: "https://render.worldofwarcraft.com/.../icons/56/xxx.jpg" }] }.
+   Une icône ne change pas : on la garde 30 jours dans KV ("icon:<id>")
+   pour ne pas refaire 19 appels à chaque synchro.
+   ====================================================================== */
+
+// Seuls les serveurs d'API Blizzard reçoivent notre jeton OAuth.
+const isBlizzardApi = (url) => /^https:\/\/[a-z]{2}\.api\.blizzard\.com\//.test(url);
+
+function itemMediaUrl(env, id, href) {
+  // Le lien fourni par l'API contient déjà le bon namespace : on le préfère.
+  if (href && isBlizzardApi(href)) return new URL(href);
+  const url = new URL(`https://${conf(env, "BNET_REGION")}.api.blizzard.com/data/wow/media/item/${id}`);
+  url.searchParams.set("namespace", staticNamespace(env));
+  return url;
+}
+
+/*
+  Renvoie un objet { id: adresse de l'icône ou null } pour une liste d'ID.
+  hrefs (facultatif) : { id: lien item-media donné par l'API d'équipement }.
+  Les échecs ne bloquent rien : l'objet s'affiche alors sans icône.
+*/
+async function fetchItemIcons(env, token, ids, hrefs = {}) {
+  const icons = {};
+  await Promise.all(ids.map(async (id) => {
+    const key = `icon:${id}`;
+    const cached = env.ADDON_KV ? await env.ADDON_KV.get(key) : null;
+    if (cached != null) { icons[id] = cached || null; return; } // "" = pas d'icône connue
+    try {
+      const response = await fetch(itemMediaUrl(env, id, hrefs[id]), { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) { icons[id] = null; return; } // on ne met pas l'échec en cache : on réessaiera
+      const data = await response.json();
+      const url = arr(data?.assets).find((a) => a.key === "icon")?.value ?? null;
+      icons[id] = url;
+      if (env.ADDON_KV) await env.ADDON_KV.put(key, url ?? "", { expirationTtl: ICON_TTL_SECONDS });
+    } catch {
+      icons[id] = null;
+    }
+  }));
+  return icons;
+}
+
+// Ajoute le champ "icon" à chaque objet équipé.
+async function addItemIcons(env, token, equipment, rawEquipment) {
+  const hrefs = {};
+  for (const it of arr(rawEquipment?.equipped_items)) {
+    if (it.item?.id && it.media?.key?.href) hrefs[it.item.id] = it.media.key.href;
+  }
+  const ids = [...new Set(equipment.map((e) => e.id).filter((id) => Number.isInteger(id)))];
+  const icons = await fetchItemIcons(env, token, ids, hrefs);
+  for (const e of equipment) e.icon = icons[e.id] ?? null;
 }
 
 /*
@@ -445,7 +512,8 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   // Sans jeton (lecture publique), on impose le cache : impossible de
   // forcer des appels répétés à Battle.net avec ?fresh=1 ou ?raw=1.
   if (url.searchParams.get("raw") === "1" && authenticated) {
-    return json(await fetchCharacterRaw(env, slug));
+    const { raw, errors } = await fetchCharacterRaw(env, slug);
+    return json({ raw, errors });
   }
 
   /*
@@ -460,14 +528,30 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
     if (cached) return new Response(cached, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "HIT", "Cache-Control": "no-store" } });
   }
 
-  const { raw, errors } = await fetchCharacterRaw(env, slug);
-  const body = JSON.stringify(simplifyCharacter(raw, errors));
+  const { raw, errors, token } = await fetchCharacterRaw(env, slug);
+  const character = simplifyCharacter(raw, errors);
+  await addItemIcons(env, token, character.equipment, raw.equipment);
+  const body = JSON.stringify(character);
   if (env.ADDON_KV) {
     // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
     const write = env.ADDON_KV.put(cacheKey, body, { expirationTtl: CACHE_TTL_SECONDS });
     if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
   }
   return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "MISS", "Cache-Control": "no-store" } });
+}
+
+/*
+  Icônes d'objets à la demande : sert à la PWA quand l'équipement affiché
+  vient de l'addon (plus récent que Battle.net) et contient des objets
+  dont elle n'a pas encore l'icône. Mêmes droits que /api/character.
+*/
+async function handleIcons(request, env) {
+  const ids = [...new Set(list(new URL(request.url).searchParams.get("ids"))
+    .map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) throw new HttpError(400, "Paramètre ids manquant (ex. ?ids=6378,4316).");
+  if (ids.length > MAX_ICON_IDS) throw new HttpError(400, `${MAX_ICON_IDS} objets maximum par appel.`);
+  const token = await getAccessToken(env);
+  return json({ icons: await fetchItemIcons(env, token, ids) });
 }
 
 async function handleAddonGet(env) {
@@ -507,6 +591,7 @@ function handleHealth(env, authenticated) {
     battlenet: Boolean(env.BNET_CLIENT_ID && env.BNET_CLIENT_SECRET),
     kv: Boolean(env.ADDON_KV),
     namespace: conf(env, "BNET_NAMESPACE"),
+    staticNamespace: staticNamespace(env),
     region: conf(env, "BNET_REGION"),
   });
 }
@@ -541,6 +626,7 @@ async function route(request, env, ctx) {
   const m = /^\/api\/character\/([^/]+)$/.exec(path);
   if (path === "/api/health" && request.method === "GET") return handleHealth(env, authenticated);
   if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
+  if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
   requireToken(); // tout le reste exige le jeton
   if (path === "/api/addon" && request.method === "GET") return handleAddonGet(env);
   if (path === "/api/addon" && request.method === "PUT") return handleAddonPut(request, env);

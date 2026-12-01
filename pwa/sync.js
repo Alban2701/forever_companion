@@ -144,6 +144,16 @@
   }
 
   /*
+    Icônes d'objets (item-media) pour une liste d'ID, via le relais.
+    Renvoie { "6378": "https://render.worldofwarcraft.com/...jpg" | null, ... }.
+  */
+  async function fetchIcons(settings, ids) {
+    if (!ids.length) return {};
+    const response = await relayFetch(settings, `/api/icons?ids=${ids.slice(0, 40).join(",")}`);
+    return (await response.json()).icons ?? {};
+  }
+
+  /*
     Lance les deux téléchargements en parallèle. Promise.allSettled attend
     les deux, même si l'un échoue : on garde ainsi ce qui a marché.
   */
@@ -276,7 +286,7 @@
 
   window.ForeverSync = {
     loadSettings, saveSettings, isConfigured, characterSlug, buildSetupLink, parseSetupLink,
-    fetchAddon, fetchCharacter, syncAll,
+    fetchAddon, fetchCharacter, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,
   };
 })();

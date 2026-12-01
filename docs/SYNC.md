@@ -292,6 +292,7 @@ Toutes les routes exigent `Authorization: Bearer <SYNC_TOKEN>`.
 |---|---|
 | `GET /api/health` | indique si la clé Battle.net et KV sont configurés (jamais leur valeur) |
 | `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
+| `GET /api/icons?ids=1,2,3` | icônes d'objets (API item-media, namespace `static-forever-eu`), 40 ID maximum, gardées 30 jours dans KV ; mêmes droits que `/api/character` |
 | `GET /api/addon` | dernier `ForeverCompanion.lua` reçu (en-tête `X-Uploaded-At`) |
 | `PUT /api/addon` | envoie un nouveau `ForeverCompanion.lua` (5 Mo maximum) |
 
@@ -301,8 +302,8 @@ la PWA réutilise ses affichages) :
 ```text
 source: "battlenet", fetchedAt, lastLogin (secondes Unix)
 identity     { name, level, race, class, gender, faction, realm, guild{name}, title, achievementPoints, itemLevel }
-media        { avatar, inset, main }          URL des portraits
-equipment[]  { slot, slotId, id, name, quality, itemLevel, enchants[] }
+media        { avatar, inset, main, main-raw } URL des portraits et du rendu en pied
+equipment[]  { slot, slotId, id, name, quality, itemLevel, enchants[], icon }   icon = URL item-media (ou null)
 talents      { trees[{ name, points, talents[{ name, rank }] }], mainTree }
 professions[]{ name, rank, maxRank, secondary }
 recipes      { "<métier>": { recipes[{ name, id }] } }
