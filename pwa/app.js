@@ -42,6 +42,7 @@ const state = {
   lastSync: null,    // date (ms) de la dernière synchro réussie
   selected: null,    // clé "Nom-Royaume" du personnage affiché
   icons: {},         // { idObjet: adresse de l'icône } : mémorisé pour les objets venus de l'addon
+  renderBoxes: {},   // { adresseDuRendu: rectangle occupé par le personnage } (voir frameRender)
 };
 
 const Sync = window.ForeverSync;
@@ -216,6 +217,7 @@ function save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       db: state.db, fileName: state.fileName, loadedAt: state.loadedAt, selected: state.selected,
       addonUploadedAt: state.addonUploadedAt, api: state.api, lastSync: state.lastSync, icons: state.icons,
+      renderBoxes: state.renderBoxes,
     }));
   } catch (err) {
     console.warn("Sauvegarde locale impossible", err);
@@ -234,7 +236,7 @@ function restore() {
 
 function clearSaved() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* rien à faire */ }
-  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null, icons: {} });
+  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null, icons: {}, renderBoxes: {} });
   render();
   showMessage("Données mémorisées effacées.");
 }
@@ -451,12 +453,94 @@ function silhouette() {
 function modelNode(c) {
   const m = c.media ?? {};
   const pick = [["main-raw", "raw"], ["main", "main"], ["inset", "inset"]].find(([k]) => m[k]);
-  const placeholder = () => el("div", { class: "pd-placeholder" }, silhouette(),
-    el("p", { class: "muted small", text: state.api ? "Rendu indisponible pour ce personnage." : "Le rendu du personnage arrive avec la synchro Battle.net." }));
+  const placeholder = (text) => () => el("div", { class: "pd-placeholder" }, silhouette(), el("p", { class: "muted small", text }));
   const ilvl = c.identity?.itemLevel ? el("p", { class: "pd-ilvl", text: `Niveau d'objet ${c.identity.itemLevel}` }) : null;
-  return el("div", { class: "pd-model" },
-    pick ? remoteImg(m[pick[0]], { class: `pd-render ${pick[1]}`, alt: `Rendu de ${c.identity?.name ?? "personnage"}` }, placeholder) : placeholder(),
-    ilvl);
+  if (!pick) {
+    const text = state.api ? "Battle.net n'a pas fourni de rendu pour ce personnage." : "Le rendu du personnage arrive avec la synchro Battle.net.";
+    return el("div", { class: "pd-model" }, placeholder(text)(), ilvl);
+  }
+  const url = m[pick[0]];
+  const img = remoteImg(url, { class: `pd-render ${pick[1]}`, alt: `Rendu de ${c.identity?.name ?? "personnage"}` },
+    placeholder("Image du personnage non chargée (hors ligne ou serveur Blizzard injoignable)."));
+  const box = el("div", { class: "pd-model" }, img, ilvl);
+  if (pick[1] === "raw") frameRender(box, img, url);
+  return box;
+}
+
+/*
+  Recadrage du rendu "main-raw" : Blizzard livre une grande image
+  transparente où le personnage n'occupe qu'une petite partie (beaucoup de
+  vide autour). On cherche le rectangle réellement occupé par le personnage
+  (pixels non transparents) puis on agrandit l'image pour que ce rectangle
+  remplisse le cadre.
+
+  - Lire les pixels d'une image d'un autre site n'est permis que si ce site
+    l'autorise (CORS). On essaie avec fetch(..., { mode: "cors" }) ; en cas
+    de refus, on utilise un cadrage moyen (FALLBACK_BOX) qui convient aux
+    rendus Blizzard habituels.
+  - Le rectangle trouvé est mémorisé (state.renderBoxes) : pas de nouveau
+    calcul, et le recadrage marche aussi hors ligne.
+  - ResizeObserver prévient quand la taille du cadre change (rotation du
+    téléphone, fenêtre redimensionnée) : on recalcule alors le placement.
+*/
+const FALLBACK_BOX = { x0: 0.38, y0: 0.42, x1: 0.62, y1: 0.9 }; // fractions de la largeur / hauteur
+
+async function findCharacterBox(url) {
+  const response = await fetch(url, { mode: "cors", cache: "force-cache" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  // createImageBitmap décode l'image ; on la dessine en petit (200 px) dans un canvas pour aller vite.
+  const bitmap = await createImageBitmap(await response.blob());
+  const scale = Math.min(1, 200 / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale)), h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  // data = [r, g, b, a, r, g, b, a, ...] : on ne regarde que a (l'opacité), un pixel sur 4 valeurs.
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 24) {
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) throw new Error("image vide");
+  return { x0: x0 / w, y0: y0 / h, x1: (x1 + 1) / w, y1: (y1 + 1) / h };
+}
+
+function placeRender(box, img, r) {
+  const W = box.clientWidth, H = box.clientHeight;
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!W || !H || !nw || !nh) return;
+  // Taille du personnage dans l'image d'origine, puis zoom pour qu'il remplisse
+  // 88 % de la hauteur (ou 90 % de la largeur) en laissant la place du niveau d'objet en bas.
+  const bw = (r.x1 - r.x0) * nw, bh = (r.y1 - r.y0) * nh;
+  const zoom = Math.min((W * 0.9) / bw, (H * 0.84) / bh);
+  const cx = ((r.x0 + r.x1) / 2) * nw * zoom, cy = ((r.y0 + r.y1) / 2) * nh * zoom;
+  Object.assign(img.style, {
+    inset: "auto", objectFit: "fill",
+    width: `${nw * zoom}px`, height: `${nh * zoom}px`,
+    left: `${W / 2 - cx}px`, top: `${H * 0.46 - cy}px`,
+  });
+}
+
+function frameRender(box, img, url) {
+  let rect = state.renderBoxes?.[url] ?? null;
+  const update = () => placeRender(box, img, rect ?? FALLBACK_BOX);
+  img.addEventListener("load", () => {
+    update();
+    if (rect) return;
+    findCharacterBox(url).then((found) => {
+      rect = found;
+      state.renderBoxes = { [url]: found }; // seul le rendu actuel nous intéresse
+      save();
+      update();
+    }).catch(() => { /* CORS refusé ou hors ligne : on garde le cadrage moyen */ });
+  });
+  if ("ResizeObserver" in window) new ResizeObserver(update).observe(box);
 }
 
 function slotNode(slot, side, item) {
@@ -1074,8 +1158,25 @@ function setupUi() {
 */
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
+  /*
+    Mise à jour de l'appli installée : quand une nouvelle version du service
+    worker prend la main (événement "controllerchange"), la page affichée
+    utilise encore les anciens fichiers. On la recharge une fois, toute
+    seule. Pas lors de la toute première installation (aucun ancien
+    service worker) : la page est déjà à jour.
+  */
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js").catch((err) => console.warn("Service worker non enregistré", err));
+    navigator.serviceWorker.register("sw.js")
+      // Au retour au premier plan, on vérifie s'il existe une nouvelle version.
+      .then((reg) => document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update(); }))
+      .catch((err) => console.warn("Service worker non enregistré", err));
   });
 }
 

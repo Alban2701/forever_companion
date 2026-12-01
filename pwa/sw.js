@@ -15,7 +15,7 @@
   utilisateurs garderont les anciens fichiers en cache.
 */
 
-const CACHE_VERSION = "fc-v6";
+const CACHE_VERSION = "fc-v7";
 // Cache à part pour les images Blizzard (icônes d'objets, rendu du personnage).
 const IMAGE_CACHE = "fc-images-v1";
 const IMAGE_HOSTS = ["render.worldofwarcraft.com", "render-eu.worldofwarcraft.com", "render-us.worldofwarcraft.com"];
@@ -41,7 +41,12 @@ const APP_SHELL = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
-      .then((cache) => cache.addAll(APP_SHELL))
+      /*
+        cache: "reload" force le téléchargement depuis le serveur. Sans lui,
+        le navigateur peut reprendre sa copie HTTP (GitHub Pages la garde
+        10 min) : la nouvelle version embarquait alors d'anciens fichiers.
+      */
+      .then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting()) // active tout de suite la nouvelle version
   );
 });
@@ -62,7 +67,9 @@ self.addEventListener("activate", (event) => {
 // localStorage, ce qui suffit pour le hors ligne.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method === "GET" && IMAGE_HOSTS.includes(new URL(request.url).hostname)) {
+  // Seulement les images affichées (mode "no-cors") : la lecture des pixels du
+  // rendu par app.js (mode "cors", voir frameRender) va directement au réseau.
+  if (request.method === "GET" && request.mode === "no-cors" && IMAGE_HOSTS.includes(new URL(request.url).hostname)) {
     event.respondWith(cachedImage(request));
     return;
   }
