@@ -1,103 +1,142 @@
 # Forever Companion
 
-Application compagnon personnelle pour **World of Warcraft: Forever** (version 1.60.1, interface `16001`).
+Application compagnon pour **World of Warcraft: Forever** (version 1.60.1,
+interface `16001`) : vos personnages sur le téléphone ou le PC, avec la
+fiche et l'équipement façon jeu, les infobulles complètes des objets et
+des talents, les métiers, quêtes, réputations, hauts faits et la guilde.
 
-- **Addon Lua** `ForeverCompanion` : lit les informations du personnage via l'API officielle du jeu et les range dans un fichier SavedVariables.
-- **PWA** (HTML/CSS/JS vanilla, sans build) : charge ce fichier, l'affiche joliment sur PC ou téléphone, fonctionne hors ligne et s'installe comme une application.
-- **Synchro** (partie 2) : un relais Cloudflare Worker gratuit combine l'API Battle.net (réputations, hauts faits, stats...) et le fichier de l'addon envoyé automatiquement par le PC (sacs, or, objectifs de quête). Guide complet : [docs/SYNC.md](docs/SYNC.md).
+**Ouvrir l'appli : <https://alban2701.github.io/forever_companion/>**
 
-> Projet non officiel, sans lien avec Blizzard Entertainment. Aucun logo ni élément graphique du jeu n'est utilisé.
+> Projet non officiel, sans lien avec Blizzard Entertainment. Aucun logo ni élément graphique du jeu n'est embarqué (les images affichées viennent de l'API officielle).
 > L'addon n'automatise aucune action, ne lit ni la mémoire ni l'écran, et ne contourne aucune restriction (combat, rechargement de l'interface).
 
-Parties 1 et 2 sur 3. L'aide aux quêtes (partie 3) n'est pas encore faite.
+## Quelle documentation lire ?
 
-## Sommaire
+| Vous êtes... | Lisez |
+|---|---|
+| **Joueur** : vous voulez voir vos persos, installer l'appli ou l'addon | [Guide du joueur](docs/JOUEUR.md) (sans terminal) |
+| **Propriétaire** : vous hébergez le relais, l'appli et les installateurs | [Guide du propriétaire](docs/SYNC.md) |
+| **Développeur** : vous modifiez le code | ce README, puis [Architecture](docs/ARCHITECTURE.md) |
+
+## Ce que contient le projet
+
+- **Appli (PWA)** en HTML/CSS/JS vanilla, sans build : installable, hors
+  ligne, plusieurs persos, accueil en une question (« nom de votre perso »
+  avec autocomplétion), swipe entre onglets sur téléphone.
+- **Relais** Cloudflare Worker : garde la clé Battle.net, lecture publique
+  avec cache de 10 minutes et limite par adresse IP, publié tout seul par
+  GitHub Actions.
+- **Addon Lua** `ForeverCompanion` (facultatif) : lit dans le jeu ce que
+  Battle.net ne donne pas (sacs, or, zone, objectifs de quête).
+- **Installateur** en un double-clic (Windows, Linux, macOS) : installe
+  l'addon et envoie ses données au relais, relié au téléphone par un code
+  de jumelage (`/fc` en jeu).
+
+Parties 1 (addon + appli) et 2 (synchro) faites. Partie 3 à venir : aide
+aux quêtes avec base de données.
+
+## Sommaire (développeurs)
 
 1. [Arborescence](#1-arborescence)
-2. [Architecture](#2-architecture)
-3. [Installer l'addon](#3-installer-laddon)
-4. [Trouver le fichier SavedVariables](#4-trouver-le-fichier-savedvariables)
-5. [Lancer la PWA](#5-lancer-la-pwa)
-6. [Tests automatiques (sans le jeu)](#6-tests-automatiques-sans-le-jeu)
+2. [Architecture en bref](#2-architecture-en-bref)
+3. [Format des données](#format-des-données)
+4. [Lancer l'appli en local](#4-lancer-lappli-en-local)
+5. [Tests automatiques (sans le jeu)](#5-tests-automatiques-sans-le-jeu)
+6. [Publier une modification](#6-publier-une-modification)
 7. [Checklist de test pas à pas](#7-checklist-de-test-pas-à-pas)
 8. [Points d'API Forever à vérifier en jeu](#8-points-dapi-forever-à-vérifier-en-jeu)
-9. [Publier sur GitHub](#9-publier-sur-github)
 
 ## 1. Arborescence
 
 ```
-forever-companion/
-├── README.md                      ce fichier
+forever_companion/
+├── README.md                       ce fichier
 ├── .gitignore
-├── .github/workflows/pages.yml    publication optionnelle de la PWA sur GitHub Pages
+├── .github/workflows/
+│   ├── pages.yml                   construit les installateurs et publie pwa/ sur GitHub Pages
+│   └── relay.yml                   publie relay/ sur Cloudflare
 ├── docs/
-│   └── ARCHITECTURE.md            schémas (Mermaid) et choix techniques détaillés
+│   ├── JOUEUR.md                   guide du joueur
+│   ├── SYNC.md                     guide du propriétaire (relais, publication, synchro PC)
+│   └── ARCHITECTURE.md             schémas (Mermaid) et choix techniques
 ├── addon/
-│   └── ForeverCompanion/          dossier à copier dans Interface\AddOns\
-│       ├── ForeverCompanion.toc   métadonnées, déclaration des SavedVariables
-│       ├── Collectors.lua         fonctions de lecture de l'API (une par type de donnée)
-│       └── Core.lua               événements, throttle, base de données, code de jumelage, /fc
-├── pwa/                           racine du site web (à servir telle quelle)
-│   ├── index.html
+│   └── ForeverCompanion/           dossier copié dans Interface\AddOns\
+│       ├── ForeverCompanion.toc    métadonnées, déclaration des SavedVariables
+│       ├── Collectors.lua          lecture de l'API du jeu (une fonction par type de donnée)
+│       └── Core.lua                événements, throttle, base de données, code de jumelage, /fc
+├── pwa/                            racine du site web (servie telle quelle)
+│   ├── index.html                  accueil, onglets, réglages, dialogues
 │   ├── style.css
-│   ├── app.js                     logique de l'appli (chargement, mémorisation, rendu)
-│   ├── lua-parser.js              parseur Lua minimal (SavedVariables vers objet JS)
-│   ├── sync.js                    synchro avec le relais et fusion addon + Battle.net
-│   ├── vendor/qrcode.js           bibliothèque QR code (MIT, copiée telle quelle)
-│   ├── manifest.json              rend l'appli installable
-│   ├── sw.js                      service worker : cache hors ligne
-│   ├── demo/ForeverCompanion.lua  fichier d'exemple (données fictives)
-│   └── icons/                     icônes SVG originales + PNG générés
+│   ├── config.js                   relais par défaut (defaultRelayUrl)
+│   ├── app.js                      état, rendu, mannequin, infobulles, accueil, réglages, swipe
+│   ├── guild.js                    onglet Guilde et consultation d'un membre
+│   ├── sync.js                     appels au relais, lien #fc-setup, fusion addon + Battle.net
+│   ├── lua-parser.js               parseur Lua minimal (SavedVariables vers objet JS)
+│   ├── vendor/qrcode.js            bibliothèque QR code (MIT, copiée telle quelle)
+│   ├── manifest.json               rend l'appli installable
+│   ├── sw.js                       service worker : cache hors ligne
+│   ├── demo/ForeverCompanion.lua   exemple (données fictives, généré par le mock)
+│   └── icons/                      icônes SVG originales + PNG générés
 ├── relay/
-│   ├── worker.js                  relais Cloudflare Worker (clé Battle.net + stockage du fichier)
-│   └── wrangler.toml              réglages de publication (workflow .github/workflows/relay.yml)
+│   ├── worker.js                   relais Cloudflare Worker
+│   └── wrangler.toml               réglages de publication et variables publiques
 ├── tests/
-│   ├── lua-parser.test.js         tests du parseur (node --test)
-│   ├── relay.test.html            tests du relais avec un faux Battle.net (navigateur)
-│   ├── sync.test.html             tests de la fusion addon + Battle.net (navigateur)
-│   ├── harness.js                 mini outil de test pour les pages ci-dessus
-│   └── test_push_savedvariables.py tests du script PC (python3 -m unittest)
-│   └── test_installer.py       tests de l'installateur (sans fenêtre)
+│   ├── lua-parser.test.js          parseur (node --test)
+│   ├── relay.test.html             relais avec un faux Battle.net (navigateur)
+│   ├── sync.test.html              fusion addon + Battle.net (navigateur)
+│   ├── harness.js                  mini outil de test pour les pages ci-dessus
+│   ├── test_push_savedvariables.py script PC, avec un faux relais (unittest)
+│   └── test_installer.py           installateur, sans fenêtre (unittest)
 └── tools/
-    ├── sync/push_savedvariables.py   envoie ForeverCompanion.lua au relais (PC)
-    ├── sync/forever-companion-sync.service  service systemd pour le lancer au démarrage
-    ├── installer/installer.py   installateur en un double-clic (Windows, Linux, macOS), construit par GitHub Actions
-    ├── mock/run-addon-mock.lua    exécute l'addon hors jeu avec une fausse API
-    └── icons/make-png.html        régénère les PNG à partir des SVG, dans le navigateur
+    ├── installer/installer.py      installateur en un double-clic (construit par pages.yml)
+    ├── sync/push_savedvariables.py envoi de ForeverCompanion.lua au relais (script)
+    ├── sync/forever-companion-sync.service  modèle de service systemd
+    ├── mock/run-addon-mock.lua     exécute l'addon hors jeu avec une fausse API
+    └── icons/make-png.html         régénère les PNG à partir des SVG, dans le navigateur
 ```
 
-## 2. Architecture
+## 2. Architecture en bref
 
 ```mermaid
 flowchart LR
-  API["API du jeu<br/>(lecture seule)"] --> Addon["Addon<br/>Collectors + Core"] --> DB[("ForeverCompanionDB<br/>en mémoire")]
-  DB -- "déconnexion ou /reload" --> F["SavedVariables/<br/>ForeverCompanion.lua"]
-  F -- "fichier choisi ou glissé" --> P["PWA : FileReader, lua-parser.js, app.js"]
-  P <--> LS[("localStorage")]
+  API["API du jeu"] --> Addon["Addon"] -- "/reload ou déconnexion" --> F["ForeverCompanion.lua"]
+  F --> PC["Synchro PC<br/>(installateur)"] -- "code de jumelage" --> R["Relais<br/>Cloudflare"]
+  BN["API Battle.net"] <--> R
+  R --> P["Appli (PWA)"]
+  F -. "fichier ouvert à la main" .-> P
 ```
 
-**Choix techniques, en bref**
+- **Addon en deux fichiers** : `Collectors.lua` ne fait que lire l'API ;
+  `Core.lua` gère les événements, le throttle (5 s minimum entre deux
+  exports), le report hors combat, le code de jumelage et la commande `/fc`.
+- **API défensive** : chaque fonction est cherchée dynamiquement puis
+  appelée dans un `pcall`, avec deux chemins (ancienne API Classic et
+  espaces `C_*`). Les « valeurs secrètes » de Midnight sont neutralisées
+  via `issecretvalue`.
+- **Relais** : simplifie les réponses Battle.net au format de l'addon,
+  ajoute icônes et infobulles, garde 10 min en cache, limite par IP.
+- **PWA sans framework ni build** : scripts classiques, rendu par
+  `createElement` + `textContent` (aucune injection HTML possible),
+  `localStorage`, service worker « cache d'abord ».
+- **Fusion** : pour chaque section, la source la plus récente (addon ou
+  Battle.net) est affichée.
 
-- **Addon en deux fichiers** : `Collectors.lua` ne fait que lire l'API et renvoyer des tables simples ; `Core.lua` gère les événements, le throttle (5 s minimum entre deux exports), le report hors combat et la commande `/fc` (alias `/fcompanion`). Cette séparation permet de tester les collecteurs hors du jeu.
-- **API défensive** : chaque fonction est cherchée dynamiquement puis appelée dans un `pcall`. Pour les sacs et les quêtes, deux chemins existent (ancienne API Classic et espaces de noms `C_*`). Les « valeurs secrètes » introduites avec Midnight sont neutralisées via `issecretvalue` quand cette fonction existe.
-- **Une base par compte**, indexée par `"Nom-Royaume"`, avec `formatVersion = 1` pour pouvoir faire évoluer le format.
-- **PWA sans framework ni build** : trois scripts classiques, rendu par `createElement` + `textContent` (aucune injection HTML possible), mémorisation dans `localStorage`, service worker « cache d'abord ».
-- **Parseur Lua écrit à la main** : analyse lexicale puis descente récursive, expliqué en tête de `pwa/lua-parser.js`.
-
-Schémas détaillés (séquence d'export, modèle de données, flux de la PWA) : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Détails : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Format des données
 
 ```lua
 ForeverCompanionDB = {
   formatVersion = 1,
-  addonVersion = "0.1.0",
+  addonVersion = "0.2.0",
+  pairCode = "K7QM-3XZD-P9HW",            -- code de jumelage (créé par l'addon)
   lastCharacter = "Grokzug-Sombrelune",
   characters = {
     ["Grokzug-Sombrelune"] = {
       exportedAt = 1764495198,                -- horodatage Unix
       exportedAtText = "2026-11-30 10:33:18",
-      identity = { name, realm, level, race, class, classFile, faction, guild, xp, xpMax,
+      identity = { name, realm, level, race, raceFile, class, classFile, classId, sex, faction,
+                   guild = { name, rank }, xp, xpMax, restedXp,
                    zone = { zone, subZone, mapId, mapName } },
       money = 13752,                          -- en cuivre : 1 po 37 pa 52 pc
       talents = { mainTree = "Affliction", distribution = { 5, 2, 0 }, trees = { ... } },
@@ -113,70 +152,27 @@ ForeverCompanionDB = {
 }
 ```
 
-Un exemple complet généré par l'addon se trouve dans [pwa/demo/ForeverCompanion.lua](pwa/demo/ForeverCompanion.lua).
+Un exemple complet généré par le mock se trouve dans
+[pwa/demo/ForeverCompanion.lua](pwa/demo/ForeverCompanion.lua). Le format
+des réponses du relais est décrit dans [docs/SYNC.md](docs/SYNC.md#10-référence-du-relais).
 
-## 3. Installer l'addon
-
-1. Repérez le dossier d'installation du jeu. Avec le Battle.net par défaut sous Windows :
-   `C:\Program Files (x86)\World of Warcraft\`
-   Chaque version du jeu a son sous-dossier (`_retail_`, `_classic_era_`, ...). Pour Forever, il s'agit probablement de `_forever_` (**à vérifier**, voir section 8).
-2. Copiez le dossier `addon/ForeverCompanion` dans :
-   ```
-   World of Warcraft\_forever_\Interface\AddOns\ForeverCompanion\
-   ```
-   Le nom du dossier doit être exactement `ForeverCompanion` (identique au nom du `.toc`). Créez `Interface\AddOns` s'il n'existe pas.
-   Résultat attendu : `...\Interface\AddOns\ForeverCompanion\ForeverCompanion.toc`.
-3. Lancez le jeu. À l'écran de sélection des personnages, cliquez sur **AddOns** (en bas à gauche), cochez **Forever Companion**. S'il est marqué « Obsolète », cochez « Charger les addons obsolètes » (ou mettez à jour la ligne `## Interface:` du `.toc`).
-4. En jeu, tapez `/fc help`.
-
-### Commandes
-
-| Commande | Effet |
-|---|---|
-| `/fc` (ou `/fcompanion`) | Exporte immédiatement (hors combat) et affiche le code de jumelage |
-| `/fc code` | Affiche le code de jumelage, à entrer dans l'appli (Réglages, Addon WoW) |
-| `/fc nouveau-code` | Remplace le code de jumelage (l'ancien ne marche plus) |
-| `/fc status` | Nombre de personnages, date du dernier export, métiers dont les recettes sont connues |
-| `/fc help` | Aide |
-
-**Important : le fichier n'est écrit sur le disque qu'à la déconnexion, en quittant le jeu ou après un `/reload` tapé par vous.** L'addon met à jour la table en mémoire en continu, mais le jeu ne l'enregistre qu'à ces moments-là. En cas de plantage du jeu, les modifications de la session sont perdues. L'addon ne déclenche jamais de `/reload` lui-même.
-
-**Recettes** : le jeu ne fournit la liste des recettes que lorsque la fenêtre du métier est ouverte. Ouvrez une fois la fenêtre **Alchimie** (l'herboristerie n'a pas de recettes) pour qu'elles soient enregistrées ; elles sont conservées ensuite.
-
-## 4. Trouver le fichier SavedVariables
-
-```
-World of Warcraft\_forever_\WTF\Account\<NOM_DU_COMPTE>\SavedVariables\ForeverCompanion.lua
-```
-
-- `<NOM_DU_COMPTE>` est un dossier en MAJUSCULES, souvent un numéro du type `12345678#1`. S'il y en a plusieurs, prenez celui qui contient `ForeverCompanion.lua`.
-- Ignorez `ForeverCompanion.lua.bak` : c'est la version précédente.
-- Sur macOS : `/Applications/World of Warcraft/_forever_/WTF/Account/<NOM_DU_COMPTE>/SavedVariables/`.
-
-## 5. Lancer la PWA
-
-### Sur PC (le plus simple)
-
-Python est inclus sur macOS/Linux et s'installe en un clic sur Windows.
+## 4. Lancer l'appli en local
 
 ```bash
 cd pwa
-python -m http.server 8000      # ou "python3 -m http.server 8000"
+python3 -m http.server 8000
 ```
 
-Ouvrez <http://localhost:8000>, choisissez **J'ai WoW et l'addon sur cet ordinateur** (ou glissez le fichier n'importe où sur la page), ou **Juste voir un exemple** pour tester sans le jeu.
+Ouvrez <http://localhost:8000>. Le service worker et le manifeste ne
+fonctionnent qu'en `http://localhost` ou en HTTPS, jamais en `file://`.
+`http://localhost:8000` est déjà dans `ALLOWED_ORIGINS` (`relay/wrangler.toml`) :
+l'appli locale parle au vrai relais.
 
-Pourquoi un serveur et pas un double-clic sur `index.html` ? Le service worker et le manifeste ne fonctionnent qu'en `http://localhost` ou en HTTPS, jamais en `file://`.
+Pour un essai sur téléphone sans publier : `python3 -m http.server 8000 --bind 0.0.0.0`
+puis `http://<IP-du-PC>:8000` (même Wi-Fi). L'affichage fonctionne, mais
+ni l'installation, ni le hors ligne, ni le relais (adresse non autorisée).
 
-### Sur téléphone
-
-- **Pour un essai rapide** : lancez le serveur avec `python -m http.server 8000 --bind 0.0.0.0` et ouvrez `http://<IP-du-PC>:8000` depuis le téléphone (même Wi-Fi). L'affichage fonctionne, mais **pas** l'installation ni le mode hors ligne, car ce n'est pas du HTTPS.
-- **Pour l'installer vraiment** : publiez la PWA en HTTPS. Le dépôt contient un workflow GitHub Pages prêt à l'emploi (voir section 9). Ensuite :
-  - Android (Chrome) : menu ⋮ > **Installer l'application** (ou bouton « Installer » dans l'appli).
-  - iPhone (Safari) : bouton Partager > **Sur l'écran d'accueil**.
-- Sans synchro, copiez le fichier `.lua` sur le téléphone vous-même (câble, cloud...). Avec la synchro (bouton ⚙, voir [docs/SYNC.md](docs/SYNC.md)), tout arrive tout seul.
-
-## 6. Tests automatiques (sans le jeu)
+## 5. Tests automatiques (sans le jeu)
 
 Aucune installation de paquet n'est nécessaire.
 
@@ -188,12 +184,11 @@ node --test tests/lua-parser.test.js
 # Régénère pwa/demo/ForeverCompanion.lua et vérifie le throttle.
 lua5.1 tools/mock/run-addon-mock.lua
 
-# Script PC de synchro (Python 3, avec un faux relais local)
+# Script PC et installateur (Python 3, faux relais local, sans fenêtre)
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Le relais et la fusion se testent dans un navigateur (pas besoin de Node).
-Depuis la racine du dépôt :
+Le relais et la fusion se testent dans un navigateur, depuis la racine du dépôt :
 
 ```bash
 python3 -m http.server 8000
@@ -201,52 +196,74 @@ python3 -m http.server 8000
 
 Puis ouvrez <http://localhost:8000/tests/relay.test.html> et
 <http://localhost:8000/tests/sync.test.html> : chaque test s'affiche en
-vert (OK) ou en rouge (ÉCHEC).
+vert (OK) ou en rouge (ÉCHEC). Le résultat est aussi rangé dans
+`window.testResults` (`{ passed, failed, failures }`), pratique pour les
+lancer avec Playwright.
+
+## 6. Publier une modification
+
+Tout part d'un push sur `main` :
+
+| Dossier modifié | Ce qui se passe |
+|---|---|
+| `relay/` | `relay.yml` publie le Worker sur Cloudflare |
+| `pwa/`, `addon/`, `tools/sync/`, `tools/installer/` | `pages.yml` teste et construit les 3 installateurs, puis publie l'appli |
+
+À ne pas oublier :
+
+- **Appli** : changez `CACHE_VERSION` dans `pwa/sw.js` à chaque version,
+  sinon les appareils gardent les anciens fichiers.
+- **Addon** : `## Version` dans le `.toc` et `ADDON_VERSION` dans `Core.lua`.
+  Gardez `formatVersion` compatible (un format plus récent que celui de
+  l'appli affiche un avertissement et des infos peuvent manquer).
+- **Adresse du relais** : `pwa/config.js` et `DEFAULT_RELAY_URL` dans
+  `tools/sync/push_savedvariables.py` doivent rester identiques.
+- Ne committez **jamais** un vrai fichier SavedVariables (le `.gitignore`
+  l'exclut) ni un secret.
+
+Mise en place initiale (Cloudflare, Battle.net, secrets GitHub, Pages) :
+[docs/SYNC.md](docs/SYNC.md).
 
 ## 7. Checklist de test pas à pas
 
-**A. Addon en jeu**
+**A. Installateur et addon en jeu**
 
-- [ ] Le dossier est bien `Interface\AddOns\ForeverCompanion\ForeverCompanion.toc`.
+- [ ] L'installateur trouve le jeu (ou le dossier choisi), copie l'addon : `Interface\AddOns\ForeverCompanion\ForeverCompanion.toc`.
 - [ ] L'addon apparaît dans la liste AddOns de l'écran des personnages et est coché.
-- [ ] Connexion sans message d'erreur Lua (activez au besoin l'affichage des erreurs : `/console scriptErrors 1`).
-- [ ] `/fc help` affiche l'aide.
-- [ ] `/fc` affiche « Export effectué (X objets distincts, Y quêtes) ». Vérifiez X et Y à l'œil.
-- [ ] Engagez un combat puis tapez `/fc` : message « l'export sera fait à la fin du combat ».
-- [ ] Ouvrez la fenêtre Alchimie, refermez-la, puis `/fc status` : « Recettes enregistrées pour 1 métier(s) ».
-- [ ] Ramassez quelques herbes, changez une pièce d'équipement, acceptez une quête : aucune erreur, aucun ralentissement.
-- [ ] Tapez `/reload` (ou déconnectez-vous).
+- [ ] Connexion sans erreur Lua (au besoin : `/console scriptErrors 1`).
+- [ ] `/fc aide` affiche l'aide ; `/fc` affiche « Export effectué (X objets distincts, Y quêtes) » et le code de jumelage.
+- [ ] En combat, `/fc` : « l'export sera fait à la fin du combat ».
+- [ ] Fenêtre Alchimie ouverte puis refermée, `/fc status` : « Recettes enregistrées pour 1 métier(s) ».
+- [ ] `/reload` : l'installateur affiche le code et le QR code ; `synchro.log` montre l'envoi.
 
 **B. Fichier SavedVariables**
 
-- [ ] `WTF\Account\<COMPTE>\SavedVariables\ForeverCompanion.lua` existe et sa date de modification correspond au `/reload`.
-- [ ] Ouvert dans un éditeur de texte, il commence par `ForeverCompanionDB = {` et contient `["formatVersion"] = 1`.
-- [ ] Votre personnage apparaît sous `["characters"]` avec la bonne date dans `exportedAtText`.
-- [ ] Vérifiez les champs marqués « à vérifier » en section 8 (talents, métiers, quêtes en particulier).
+- [ ] `WTF\Account\<COMPTE>\SavedVariables\ForeverCompanion.lua` existe, daté du `/reload`.
+- [ ] Il commence par `ForeverCompanionDB = {` et contient `["formatVersion"] = 1` et `["pairCode"]`.
+- [ ] Le personnage apparaît sous `["characters"]` avec la bonne date dans `exportedAtText`.
+- [ ] Vérifiez les points de la section 8 (talents, métiers, quêtes en particulier).
 
-**C. PWA sur PC**
+**C. Appli**
 
-- [ ] `python -m http.server 8000` dans `pwa/`, puis <http://localhost:8000>.
-- [ ] « Voir un exemple » affiche le personnage fictif.
-- [ ] Glissez votre vrai fichier sur la page : message « Fichier chargé ».
-- [ ] Fiche : nom, niveau 16, Orc, Démoniste, zone, or, répartition des talents.
-- [ ] Fiche : mannequin façon fenêtre Personnage (8 emplacements à gauche, 8 à droite, armes en bas), bordure à la couleur de la qualité ; toucher (ou survoler) un emplacement affiche l'infobulle de l'objet.
-- [ ] Après une synchro Battle.net : rendu du personnage au centre et icônes des objets (API officielle). Sans synchro : silhouette et noms d'emplacements.
-- [ ] Inventaire : quantités regroupées, le filtre « herbe » ou un ID fonctionne.
-- [ ] Métiers : Herboristerie et Alchimie avec leur niveau ; recettes si la fenêtre a été ouverte.
-- [ ] Quêtes : groupées par zone, état « en cours » / « terminée », objectifs.
-- [ ] Rechargez la page (F5) : les données réapparaissent sans recharger le fichier (localStorage).
-- [ ] Avec un 2e personnage exporté : le sélecteur « Personnage » apparaît et change l'affichage.
-- [ ] Chargez un fichier quelconque (ex. un autre `.lua`) : message d'erreur clair, pas de page blanche.
-- [ ] « Effacer les données mémorisées » vide l'affichage.
+- [ ] Accueil : « Quel est le nom de votre personnage ? », autocomplétion après quelques lettres.
+- [ ] Un nom mal accentué propose « Vouliez-vous dire ».
+- [ ] Fiche : rendu du personnage centré, 8 emplacements à gauche, 8 à droite, armes en bas, bordure à la couleur de la qualité.
+- [ ] Toucher un objet ou un talent affiche l'infobulle complète avec icône.
+- [ ] Code de jumelage saisi (ou QR code scanné) : onglet Inventaire, or et objectifs de quête apparaissent.
+- [ ] Sans code de jumelage : pas d'onglet Inventaire.
+- [ ] Sur téléphone : glissement entre onglets ; sur PC : cartes côte à côte.
+- [ ] Guilde : liste des membres, recherche, toucher un membre ouvre sa fiche en lecture seule, Retour revient à la liste.
+- [ ] Plusieurs persos : « + Ajouter », changement de perso dans la barre.
+- [ ] Rechargement de la page : les données réapparaissent sans réseau.
+- [ ] « Voir un exemple » puis « Retirer l'exemple ».
+- [ ] Un fichier quelconque ouvert à la main : message d'erreur clair, pas de page blanche.
 
-**D. PWA installable / hors ligne**
+**D. Appli installable / hors ligne**
 
-- [ ] Outils de développement (F12) > Application > Manifest : aucune erreur, icônes visibles.
-- [ ] Application > Service workers : `sw.js` « activated and is running ».
-- [ ] Coupez le serveur Python, rechargez : l'appli s'ouvre toujours (hors ligne).
-- [ ] Le bouton « Installer » apparaît dans Chrome/Edge ; l'appli installée s'ouvre dans sa propre fenêtre.
-- [ ] Sur téléphone (via GitHub Pages) : installation sur l'écran d'accueil, affichage lisible sans défilement horizontal.
+- [ ] Outils de développement (F12), Application, Manifest : aucune erreur, icônes visibles.
+- [ ] Application, Service workers : `sw.js` « activated and is running ».
+- [ ] Hors ligne, l'appli s'ouvre toujours avec les dernières données.
+- [ ] Installation sur l'écran d'accueil du téléphone, affichage sans défilement horizontal.
 
 ## 8. Points d'API Forever à vérifier en jeu
 
@@ -274,17 +291,3 @@ Je me suis basé sur l'API Classic Era (1.15.x) et sur les notes publiques du pa
 | 18 | Format numérique du fichier (`inf`, `nan`) | Rare, géré approximativement par le parseur | Seulement si un chargement échoue |
 
 Astuce : si une donnée manque, `/fc status` affiche la dernière erreur interne capturée.
-
-## 9. Publier sur GitHub
-
-Le dépôt est déjà initialisé avec un premier commit sur la branche `main`. Il reste à :
-
-1. Créer un dépôt **vide** sur GitHub (sans README ni licence), par exemple `forever-companion`.
-2. Dans le dossier du projet :
-   ```bash
-   git remote add origin https://github.com/<votre-login>/forever-companion.git
-   git push -u origin main
-   ```
-3. (Optionnel) Publier la PWA en HTTPS : sur GitHub, **Settings > Pages > Source : GitHub Actions**. Le workflow `.github/workflows/pages.yml` publie alors `pwa/` à chaque push. L'adresse sera `https://<votre-login>.github.io/forever-companion/`. GitHub Pages est gratuit pour un dépôt public ; pour un dépôt privé il faut une offre payante.
-
-Pensez à ne **jamais** committer votre vrai fichier SavedVariables (le `.gitignore` l'exclut à la racine) et à choisir une licence avant de rendre le dépôt public (MIT par exemple).

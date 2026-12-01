@@ -105,8 +105,8 @@
 
   /*
     Configuré = on connaît le relais, et soit le jeton (accès complet),
-    soit au moins un personnage (lecture Battle.net seule, si le relais
-    l'autorise avec PUBLIC_READ, voir docs/SYNC.md).
+    soit au moins un personnage (lecture Battle.net seule, ouverte à tous
+    sauf si le relais est privé avec PRIVATE="true", voir docs/SYNC.md).
   */
   const isConfigured = (s) => Boolean(s.relayUrl && (s.token || s.characters?.length));
 

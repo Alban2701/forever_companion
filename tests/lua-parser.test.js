@@ -1,6 +1,6 @@
 /*
   Tests du parseur Lua, sans npm : utilise le module de test intégré à Node 18+.
-  Lancer depuis la racine du dépôt :   node --test tests/
+  Lancer depuis la racine du dépôt :   node --test tests/lua-parser.test.js
 */
 const test = require("node:test");
 const assert = require("node:assert/strict");

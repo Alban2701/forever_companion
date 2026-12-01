@@ -1,71 +1,86 @@
-# Synchronisation automatique vers le téléphone (partie 2)
+# Guide du propriétaire : relais, synchro et publication
 
-Ce guide met en place la synchro, pas à pas. Comptez 20 à 30 minutes la
-première fois. Tout est gratuit.
+Ce guide est pour la personne qui **héberge** Forever Companion : le relais
+Cloudflare, l'appli sur GitHub Pages et les installateurs. Les joueurs,
+eux, n'ont besoin que du [guide du joueur](JOUEUR.md).
 
-> Ne collez jamais vos secrets (secret Battle.net, jeton de synchro) dans
-> un chat, un ticket ou un commit. Ils vont uniquement dans le tableau de
-> bord Cloudflare, dans le fichier de configuration du PC et dans les
-> réglages de la PWA.
+Comptez 20 à 30 minutes la première fois. Tout est gratuit.
+
+> Ne collez jamais vos secrets (secret Battle.net, `SYNC_TOKEN`, jeton
+> Cloudflare) dans un chat, un ticket ou un commit. Ils vont uniquement
+> dans le tableau de bord Cloudflare et dans les secrets GitHub.
 
 ## Sommaire
 
 1. [Principe](#1-principe)
-2. [Créer le jeton de synchro](#2-créer-le-jeton-de-synchro)
+2. [Créer le jeton du propriétaire (SYNC_TOKEN)](#2-créer-le-jeton-du-propriétaire-sync_token)
 3. [Créer la clé Battle.net](#3-créer-la-clé-battlenet)
 4. [Déployer le relais sur Cloudflare](#4-déployer-le-relais-sur-cloudflare) (publication automatique : 4.4)
-5. [Lancer l'envoi automatique sur le PC](#5-lancer-lenvoi-automatique-sur-le-pc)
-6. [Configurer la PWA sur le téléphone](#6-configurer-la-pwa-sur-le-téléphone)
-7. [En cas de problème](#7-en-cas-de-problème)
-8. [Limites à connaître](#8-limites-à-connaître)
-9. [Référence du relais](#9-référence-du-relais)
+5. [Publier l'appli et les installateurs](#5-publier-lappli-et-les-installateurs)
+6. [Envoi depuis le PC : installateur et script](#6-envoi-depuis-le-pc--installateur-et-script)
+7. [Sécurité : mode public, limites et jumelage](#7-sécurité--mode-public-limites-et-jumelage)
+8. [En cas de problème](#8-en-cas-de-problème)
+9. [Limites à connaître](#9-limites-à-connaître)
+10. [Référence du relais](#10-référence-du-relais)
 
 ## 1. Principe
 
 ```mermaid
 flowchart LR
-  subgraph PC
-    Jeu["WoW Forever<br/>+ addon"] -- "déconnexion ou /reload" --> F["ForeverCompanion.lua"]
-    F --> Py["push_savedvariables.py<br/>(surveille le fichier)"]
+  subgraph PC["PC du joueur (facultatif)"]
+    Jeu["WoW Forever<br/>+ addon"] -- "déconnexion ou /reload" --> F["ForeverCompanion.lua<br/>(contient le code de jumelage)"]
+    F --> Sync["Synchro en arrière-plan<br/>(installateur ou script Python)"]
   end
   subgraph CF["Cloudflare (gratuit)"]
     W["Worker relais<br/>garde la clé Battle.net"]
-    KV[("Workers KV<br/>dernier fichier + cache")]
+    KV[("Workers KV<br/>fichiers jumelés, icônes,<br/>noms connus")]
+    C[("Cache API<br/>réponses 10 min,<br/>compteurs par IP")]
     W <--> KV
+    W <--> C
   end
-  BN["API Battle.net<br/>profile-forever-eu"]
-  Py -- "PUT /api/pair<br/>(code de jumelage)" --> W
-  W -- "OAuth + lecture du profil" --> BN
-  Tel["PWA sur le téléphone"] -- "GET /api/pair<br/>GET /api/character/nom" --> W
+  BN["API Battle.net<br/>profile-forever-eu<br/>static-forever-eu"]
+  GH["GitHub Pages<br/>appli + installateurs"]
+  Sync -- "PUT /api/pair" --> W
+  W -- "OAuth + profil, guilde, icônes" --> BN
+  Tel["Appli (PWA)"] -- "GET /api/character, /api/guild,<br/>/api/icons, /api/characters, /api/pair" --> W
+  GH -- "fichiers de l'appli" --> Tel
 ```
 
 Deux sources se complètent :
 
-| Donnée | Battle.net (API) | Addon (fichier du PC) |
+| Donnée | Battle.net (via le relais) | Addon (fichier du PC) |
 |---|---|---|
 | Niveau, race, classe, guilde, titre | oui | oui |
-| Équipement, talents, métiers, recettes | oui | oui (recettes : nombre réalisable en plus) |
+| Équipement avec infobulles complètes et icônes, talents avec icônes | oui | équipement et talents simples |
+| Rendu du personnage | oui | non |
+| Métiers, recettes | oui | oui (recettes : nombre réalisable en plus) |
 | Journal de quêtes | liste seulement | avec niveaux, zones et **objectifs** |
 | Quêtes terminées (total) | oui | non |
-| Réputations, hauts faits, statistiques, portrait | oui | non |
+| Réputations, hauts faits, statistiques | oui | non |
+| Guilde et liste des membres | oui | non |
 | **Sacs, or, zone actuelle, expérience** | non | oui |
 | Fraîcheur | 20 à 40 min après la déconnexion | dès la déconnexion ou le `/reload` |
 
-Pour chaque section présente des deux côtés, la PWA affiche la plus
+Pour chaque section présente des deux côtés, l'appli affiche la plus
 récente et l'indique en haut de la section (« Source : addon, il y a 5 min »).
 
-## 2. Créer le jeton de synchro
+## 2. Créer le jeton du propriétaire (SYNC_TOKEN)
 
-Le jeton de synchro est un mot de passe que vous inventez : le relais
-refuse toute requête qui ne le présente pas. Générez-en un long et
-aléatoire dans un terminal :
+Depuis le mode public et le code de jumelage, les joueurs n'en ont plus
+besoin. Il reste utile au propriétaire :
+
+- débogage (`?raw=1` sur `/api/guild`, et pas de limite par IP) ;
+- mode privé (`PRIVATE` = `true`) : toute lecture l'exige alors ;
+- ancien mode d'envoi du fichier (`/api/addon`, un seul fichier pour tout le relais).
+
+Générez-en un long et aléatoire :
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Gardez-le dans votre gestionnaire de mots de passe : il servira trois fois
-(Cloudflare, PC, téléphone).
+Gardez-le dans votre gestionnaire de mots de passe. Dans l'appli, il se
+range dans Réglages avancés, « Ancien code d'accès du PC ».
 
 ## 3. Créer la clé Battle.net
 
@@ -75,324 +90,303 @@ Gardez-le dans votre gestionnaire de mots de passe : il servira trois fois
    - *Client Name* : `forever-companion` (ou autre) ;
    - *Redirect URLs* : laissez vide ou mettez `https://localhost` (non utilisé) ;
    - *Service URL* : facultatif ;
-   - *Intended Use* : « Application personnelle qui affiche mon personnage » ;
+   - *Intended Use* : « Application qui affiche des personnages WoW Forever » ;
    - cochez **I do not plan to use this client for any Web Service or app in production** si la case existe.
 4. Validez. Notez le **Client ID** et le **Client Secret** (bouton pour l'afficher).
 
-Le secret ne sert qu'au relais. Si vous pensez qu'il a fuité, régénérez-le
-sur la même page puis mettez à jour le secret sur Cloudflare.
+Le secret ne sert qu'au relais. S'il a fuité, régénérez-le sur la même
+page puis mettez à jour le secret sur Cloudflare.
 
 ## 4. Déployer le relais sur Cloudflare
-
-Aucune installation : tout se fait dans le navigateur.
 
 ### 4.1 Créer le Worker
 
 1. Créez un compte gratuit sur <https://dash.cloudflare.com/sign-up> (aucun nom de domaine nécessaire).
 2. Menu **Compute (Workers)** puis **Workers & Pages**, bouton **Create**, choisissez **Start with Hello World!**.
-3. Nommez-le `forever-relay`, puis **Deploy**. Son adresse ressemble à
-   `https://forever-relay.<votre-sous-domaine>.workers.dev` : notez-la.
-4. Bouton **Edit code**. Effacez tout le contenu de `worker.js`, collez à
-   la place le contenu de [`relay/worker.js`](../relay/worker.js), puis **Deploy**.
+3. Nommez-le `forever-relay` (le nom attendu par `relay/wrangler.toml`), puis **Deploy**.
+   Son adresse ressemble à `https://forever-relay.<votre-sous-domaine>.workers.dev` : notez-la.
+4. Le code sera publié par GitHub Actions (4.4). Sans cela : **Edit code**,
+   remplacez tout `worker.js` par le contenu de [`relay/worker.js`](../relay/worker.js), puis **Deploy**.
 
 ### 4.2 Créer le stockage KV
 
-1. Menu **Storage & Databases** puis **KV**, bouton **Create** (ou *Create a namespace*).
-   Nom : `forever-companion`.
-2. Revenez sur le Worker `forever-relay`, onglet **Settings**, section **Bindings**, **Add binding** puis **KV namespace**.
-   - *Variable name* : `ADDON_KV` (exactement)
-   - *KV namespace* : `forever-companion`
-3. **Deploy** / **Save**.
+1. Menu **Storage & Databases** puis **KV**, bouton **Create**. Nom : `forever-companion`.
+2. Si vous publiez à la main (sans 4.4) : Worker `forever-relay`, onglet
+   **Settings**, section **Bindings**, **Add binding**, **KV namespace** :
+   *Variable name* `ADDON_KV` (exactement), *KV namespace* `forever-companion`.
+   Avec la publication automatique, la liaison est faite par `wrangler.toml`.
 
-### 4.3 Ajouter les secrets et variables
+### 4.3 Secrets et variables
 
-Toujours dans **Settings** du Worker, section **Variables and Secrets**, bouton **Add** :
+Dans **Settings** du Worker, section **Variables and Secrets**, bouton **Add** :
 
 | Nom | Type | Valeur |
 |---|---|---|
 | `BNET_CLIENT_ID` | **Secret** | le Client ID Battle.net |
 | `BNET_CLIENT_SECRET` | **Secret** | le Client Secret Battle.net |
 | `SYNC_TOKEN` | **Secret** | le jeton de l'étape 2 |
-| `ALLOWED_ORIGINS` | Text | l'adresse de votre PWA, **sans chemin ni `/` final**, ex. `https://alban2701.github.io`. Plusieurs adresses : séparez-les par des virgules (ajoutez `http://localhost:8000` pour vos essais sur PC). |
-| `ALLOWED_CHARACTERS` | Text | facultatif : noms proposés dans l'appli (ex. `Brêle Étendard`), séparés par des virgules. Ne limite plus rien. |
-| `PRIVATE` | Text | facultatif : `true` pour un relais privé où toute lecture exige le jeton |
-| `RATE_LIMIT_PER_MINUTE` | Text | facultatif (`60`) : requêtes par minute et par adresse IP, sans jeton |
-| `BNET_LIMIT_PER_10_MIN` | Text | facultatif (`20`) : appels réels à Battle.net (hors cache) par IP et par 10 min, sans jeton |
+
+Variables (texte). Celles marquées « fichier » sont écrites dans
+[`relay/wrangler.toml`](../relay/wrangler.toml) et **remplacent** celles du
+tableau de bord à chaque publication automatique : modifiez-les dans ce
+fichier. Les autres se règlent dans le tableau de bord et sont gardées
+(`keep_vars = true`).
+
+| Nom | Où | Défaut | Rôle |
+|---|---|---|---|
+| `ALLOWED_ORIGINS` | fichier | `https://alban2701.github.io,http://localhost:8000` | adresses autorisées de l'appli, **sans chemin ni `/` final**, séparées par des virgules |
+| `BNET_REGION` | fichier | `eu` | région de l'API |
+| `BNET_NAMESPACE` | fichier | `profile-forever-eu` | namespace des profils |
+| `BNET_LOCALE` | fichier | `fr_FR` | langue des réponses |
+| `CHARACTER_PATH` | fichier | `/profile/wow/character/{slug}` | chemin d'un personnage |
+| `BNET_STATIC_NAMESPACE` | tableau de bord | déduit : `static-forever-eu` | données fixes du jeu (icônes d'objets et de sorts) |
+| `ALLOWED_CHARACTERS` | tableau de bord | vide | noms proposés dans l'appli, séparés par des virgules (ne limite rien) |
+| `PRIVATE` | tableau de bord | vide | `true` : relais privé, toute lecture exige `SYNC_TOKEN` |
+| `RATE_LIMIT_PER_MINUTE` | tableau de bord | `60` | requêtes par minute et par IP, sans jeton |
+| `BNET_LIMIT_PER_10_MIN` | tableau de bord | `20` | appels réels à Battle.net (hors cache) par IP et par 10 min, sans jeton |
+| `PAIR_PUT_PER_10_MIN` | tableau de bord | `30` | envois de fichier jumelé par IP et par 10 min |
+
+Les variables Battle.net permettent de s'adapter sans toucher au code si
+Blizzard change l'adresse de l'API Forever. `PUBLIC_READ`, d'une ancienne
+version, ne sert plus : vous pouvez la supprimer.
 
 ### 4.4 Publication automatique (recommandé)
 
-Une fois le relais créé (4.1 à 4.3), GitHub peut le republier tout seul
-à chaque modification de `relay/` : plus besoin de recoller `worker.js`.
-Le workflow [`.github/workflows/relay.yml`](../.github/workflows/relay.yml)
-utilise [`relay/wrangler.toml`](../relay/wrangler.toml). Les secrets
-Battle.net et `SYNC_TOKEN` restent sur Cloudflare et ne sont jamais touchés.
+GitHub republie le relais tout seul à chaque push sur `main` qui touche
+`relay/`. Le workflow [`.github/workflows/relay.yml`](../.github/workflows/relay.yml)
+vérifie la syntaxe de `worker.js`, retrouve le stockage KV par son nom,
+puis publie avec `wrangler`. Les secrets Battle.net et `SYNC_TOKEN`
+restent sur Cloudflare et ne sont jamais touchés.
 
 1. **Jeton Cloudflare** : <https://dash.cloudflare.com/profile/api-tokens>,
-   bouton **Create Token**, modèle **Edit Cloudflare Workers** (*Use template*).
-   Dans *Account Resources*, choisissez votre compte ; dans *Zone Resources*,
-   **All zones**. Puis **Continue to summary** et **Create Token**.
-   Copiez le jeton (il ne sera plus affiché).
-2. **Identifiant du compte** : page d'accueil du tableau de bord Cloudflare,
-   menu **⋯** à côté du nom du compte puis **Copy account ID** (il est aussi
-   dans l'adresse : `dash.cloudflare.com/<identifiant>/...`).
-3. **Dans GitHub** : dépôt `forever_companion`, **Settings** puis
-   **Secrets and variables** puis **Actions**, bouton **New repository secret**,
-   deux fois :
+   **Create Token**, modèle **Edit Cloudflare Workers** (*Use template*).
+   *Account Resources* : votre compte ; *Zone Resources* : **All zones**.
+   Puis **Continue to summary** et **Create Token**. Copiez le jeton.
+2. **Identifiant du compte** : page d'accueil du tableau de bord, menu
+   **⋯** à côté du nom du compte, **Copy account ID** (il est aussi dans
+   l'adresse : `dash.cloudflare.com/<identifiant>/...`).
+3. **Dans GitHub** : dépôt `forever_companion`, **Settings**, **Secrets
+   and variables**, **Actions**, **New repository secret**, deux fois :
    - `CLOUDFLARE_API_TOKEN` : le jeton de l'étape 1 ;
    - `CLOUDFLARE_ACCOUNT_ID` : l'identifiant de l'étape 2.
 4. **Premier essai** : onglet **Actions**, workflow **Publier le relais**,
-   bouton **Run workflow**. Une coche verte : c'est en ligne.
+   **Run workflow**. Une coche verte : c'est en ligne.
 
-Les variables de `[vars]` dans `relay/wrangler.toml` (dont
-`ALLOWED_ORIGINS`) remplacent celles du tableau de bord : modifiez-les dans
-ce fichier. Les autres variables du tableau de bord (`ALLOWED_CHARACTERS`,
-`PRIVATE`, limites) sont gardées (`keep_vars`). Le stockage KV
-`forever-companion` est retrouvé par son nom ; s'il porte un autre nom,
-ajoutez la variable GitHub `KV_NAMESPACE_TITLE` (ou `KV_NAMESPACE_ID`).
+Si le stockage KV ne s'appelle pas `forever-companion`, ajoutez la
+**variable** GitHub (onglet *Variables*, pas *Secrets*) `KV_NAMESPACE_TITLE`
+avec son nom, ou `KV_NAMESPACE_ID` avec son identifiant.
 
-**Mode public (par défaut)**. Comme une appli publique, n'importe qui
-peut consulter n'importe quel personnage avec l'appli, sans code d'accès :
-les données Battle.net d'un personnage sont publiques de toute façon
-(comme sur l'Armurerie). Votre clé Battle.net est protégée des abus :
-
-- chaque réponse est gardée 10 minutes en cache (Cache API de Cloudflare,
-  gratuite et sans limite d'écriture) : 100 visites d'un même perso = un
-  seul appel à Battle.net ;
-- sans jeton, `?fresh=1` n'est suivi que si la copie a plus de 2 minutes ;
-- chaque adresse IP est limitée (voir les deux variables ci-dessus) ; au
-  delà, le relais répond « Trop de demandes, réessayez dans X min ».
-
-Le **jeton** (`SYNC_TOKEN`) ne sert plus qu'au fichier de l'addon (sacs,
-or), envoyé par le script PC : lui reste privé. Dans l'appli, il est
-rangé dans **Réglages avancés**, sous le nom « Code d'accès du PC ».
-La variable `PUBLIC_READ` ne sert plus (vous pouvez la
-supprimer).
-
-Variables facultatives (valeurs par défaut entre parenthèses) :
-`BNET_REGION` (`eu`), `BNET_NAMESPACE` (`profile-forever-eu`),
-`BNET_LOCALE` (`fr_FR`), `CHARACTER_PATH` (`/profile/wow/character/{slug}`).
-Elles permettent de s'adapter sans toucher au code si Blizzard change
-l'adresse de l'API Forever.
-
-Cliquez sur **Deploy** pour appliquer.
-
-### 4.4 Vérifier
-
-Dans un terminal (la commande `read -s` demande le jeton sans l'afficher
-ni le garder dans l'historique) :
+### 4.5 Vérifier
 
 ```bash
-read -s -p "Jeton : " FC_SYNC_TOKEN && echo && export FC_SYNC_TOKEN
+curl -s https://forever-relay.VOTRE-SOUS-DOMAINE.workers.dev/api/health
 ```
 
+Réponse attendue : `{"ok":true,"publicRead":true,"battlenet":true,"kv":true,"pairing":true,...}`.
+
+Puis un personnage :
+
 ```bash
-curl -s -H "Authorization: Bearer $FC_SYNC_TOKEN" https://forever-relay.VOTRE-SOUS-DOMAINE.workers.dev/api/health
+curl -s "https://forever-relay.VOTRE-SOUS-DOMAINE.workers.dev/api/character/brêle-étendard" | head -c 1500
 ```
 
-Réponse attendue : `{"ok":true,"battlenet":true,"kv":true,...}`.
-
-Puis le personnage (les données brutes de Battle.net, utile si une section manque) :
+Données brutes de Battle.net (utile si une section manque), avec le
+jeton (`read -s` le demande sans l'afficher ni le garder dans l'historique) :
 
 ```bash
+read -s -p "Jeton : " FC_SYNC_TOKEN && echo
 curl -s -H "Authorization: Bearer $FC_SYNC_TOKEN" "https://forever-relay.VOTRE-SOUS-DOMAINE.workers.dev/api/character/brêle-étendard?raw=1" | head -c 2000
 ```
 
-## 5. Lancer l'envoi automatique sur le PC
+Les erreurs internes sont visibles dans Cloudflare : Worker, onglet
+**Logs** (activez *Workers Logs*).
 
-**Le plus simple : l'installateur.** Dans l'appli, Réglages, Addon WoW,
-téléchargez l'installateur de votre système (Windows, Linux ou macOS) et
-ouvrez-le sur le PC où WoW est installé. Il trouve le jeu, y copie
-l'addon, lance l'envoi automatique (il redémarre tout seul avec
-l'ordinateur) et affiche votre code de jumelage avec un QR code à
-scanner par le téléphone. Rien à taper, Python inutile.
+## 5. Publier l'appli et les installateurs
 
-Les installateurs sont construits par GitHub Actions
-(`.github/workflows/pages.yml`, outil PyInstaller) et publiés avec
-l'appli, dans `telecharger/`. Code source : `tools/installer/installer.py`.
+Le workflow [`.github/workflows/pages.yml`](../.github/workflows/pages.yml)
+tourne à chaque push sur `main` qui touche `pwa/`, `addon/`,
+`tools/sync/` ou `tools/installer/` :
 
-Limites à connaître :
+1. trois machines (Windows, Ubuntu 22.04, macOS) lancent les tests Python
+   puis construisent l'installateur avec PyInstaller (l'addon est embarqué
+   dedans) : `ForeverCompanion-Windows.exe`, `ForeverCompanion-Linux.tar.gz`,
+   `ForeverCompanion-macOS.zip` ;
+2. ils sont rangés dans `pwa/telecharger/`, puis tout `pwa/` est publié sur
+   GitHub Pages (les installateurs sont ainsi téléchargeables même si le
+   dépôt redevient privé).
 
-- **Windows** : le programme n'est pas signé (un certificat coûte
-  plusieurs centaines d'euros par an). SmartScreen affiche « Windows a
-  protégé votre ordinateur » : cliquez sur « Informations
-  complémentaires » puis « Exécuter quand même ». Un antivirus peut aussi
-  s'en méfier les premiers jours (cas courant des programmes PyInstaller).
-- **macOS** : même chose avec Gatekeeper. Rangez l'appli dans
-  Applications, puis clic droit, Ouvrir, Ouvrir.
-- **Linux** : décompressez l'archive. Selon le gestionnaire de fichiers,
-  il faut parfois un clic droit, « Exécuter comme un programme ».
-- Le journal de l'envoi automatique est dans `synchro.log`
-  (`%LOCALAPPDATA%\ForeverCompanion` sous Windows,
-  `~/.local/share/forever-companion` sous Linux).
+À faire une fois : **Settings**, **Pages**, *Source* : **GitHub Actions**.
+L'appli est alors sur <https://alban2701.github.io/forever_companion/>.
+GitHub Pages est gratuit pour un dépôt public ; pour un dépôt privé il
+faut une offre payante.
 
-**Sans l'installateur** (développeurs), avec Python 3 :
+**Relais par défaut** : son adresse est écrite à deux endroits, à garder
+identiques si elle change :
+
+- `pwa/config.js`, `defaultRelayUrl` : un joueur n'a alors qu'à taper le
+  nom de son perso. Vide, l'appli demande l'adresse au premier lancement ;
+- `tools/sync/push_savedvariables.py`, `DEFAULT_RELAY_URL` (et `APP_URL`) :
+  utilisés par l'installateur et le script.
+
+N'oubliez pas l'adresse de l'appli dans `ALLOWED_ORIGINS`.
+
+**Nouvelle version de l'appli** : changez `CACHE_VERSION` dans `pwa/sw.js`,
+sinon les appareils garderont les anciens fichiers en cache.
+
+## 6. Envoi depuis le PC : installateur et script
 
 Un addon WoW ne peut pas aller sur Internet : il range ses données dans
 `ForeverCompanion.lua`, que le jeu n'écrit qu'à la déconnexion ou après un
-`/reload`. Le petit programme
-[`tools/sync/push_savedvariables.py`](../tools/sync/push_savedvariables.py)
-(Python 3 seulement, déjà présent sur Debian) fait le lien. Il n'y a plus
-rien à configurer :
+`/reload`. Un programme sur le PC surveille ce fichier (toutes les 5 s)
+et l'envoie au relais avec le **code de jumelage** que l'addon a rangé
+dedans (route `/api/pair`). En cas de coupure réseau, il réessaie de plus
+en plus espacé (jusqu'à 5 minutes).
 
-- il **trouve tout seul** le fichier (Windows, Wine, Lutris, Steam/Proton) ;
-- il **lit le code de jumelage** que l'addon range dans le fichier, et
-  envoie le fichier au relais avec ce code (route `/api/pair`). Plus besoin
-  du jeton de synchro (SYNC_TOKEN) pour l'addon.
+### 6.1 L'installateur (joueurs)
 
-1. Installation, **une seule fois** (démarrage automatique à chaque ouverture de session) :
+Source : [`tools/installer/installer.py`](../tools/installer/installer.py)
+(tkinter), construit par `pages.yml`. Le parcours côté joueur est décrit
+dans le [guide du joueur](JOUEUR.md#6-aller-plus-loin--laddon-sacs-or-objectifs-de-quête).
+Ce qu'il fait :
 
-   ```bash
-   python3 tools/sync/push_savedvariables.py --install
-   ```
+1. cherche les dossiers du jeu (ceux dont le chemin contient « forever »
+   en premier), ou fait choisir le dossier ;
+2. copie l'addon dans `Interface/AddOns/ForeverCompanion` ;
+3. se copie dans son dossier, puis se lance en arrière-plan avec `--sync`,
+   et se relance à chaque ouverture de session ;
+4. attend le fichier de l'addon et affiche le code de jumelage, avec un QR
+   code (lien `#fc-setup` vers l'appli).
 
-   Sous Linux, cela crée et lance le service systemd utilisateur
-   `forever-companion-sync` (sous Windows : un raccourci dans Démarrage).
-   Pour voir ce qu'il fait : `journalctl --user -u forever-companion-sync -f`.
-   Pour l'enlever : `--uninstall`.
+| Système | Dossier du programme et journal `synchro.log` | Démarrage automatique |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\ForeverCompanion` | clé `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| macOS | `~/Library/Application Support/ForeverCompanion` | `~/Library/LaunchAgents/com.forevercompanion.sync.plist` |
+| Linux | `~/.local/share/forever-companion` | `~/.config/autostart/forever-companion.desktop` |
 
-2. En jeu, tapez `/fc` : l'addon affiche le **code de jumelage**
-   (ex. `K7QM-3XZD-P9HW`). Tapez `/reload` une fois pour que le fichier
-   soit écrit avec ce code. Le programme l'envoie dans les secondes qui
-   suivent, et affiche aussi le code et un lien tout prêt pour le téléphone.
+Le port local `127.0.0.1:47231` sert de verrou : une seule synchro à la
+fois, et une nouvelle installation arrête l'ancienne avant de la remplacer.
 
-3. Sur le téléphone : **Réglages, Addon WoW**, entrez le code, Enregistrer.
-   Ou ouvrez le lien affiché par le programme.
+Le programme n'est pas signé : SmartScreen (Windows) et Gatekeeper
+(macOS) préviennent au premier lancement. Pas encore testé sur un vrai
+Windows.
 
-Le programme vérifie le fichier toutes les 5 secondes. En cas de coupure
-réseau, il réessaie de plus en plus espacé (jusqu'à 5 minutes). Code
-divulgué ? `/fc nouveau-code` en jeu, `/reload`, puis entrez le nouveau
-code sur le téléphone.
+Pour le lancer sans le construire : `python3 tools/installer/installer.py`
+(il faut tkinter : paquet `python3-tk` sous Debian).
 
-Cas particuliers : dossier de WoW inhabituel, autre relais, ou ancien mode
-avec SYNC_TOKEN : `python3 tools/sync/push_savedvariables.py --setup`.
-Envoi unique pour tester : `--once`.
+### 6.2 Le script Python (développeurs)
 
-## 6. Configurer la PWA (PC puis téléphone)
+[`tools/sync/push_savedvariables.py`](../tools/sync/push_savedvariables.py),
+bibliothèque standard seulement. Il trouve le fichier tout seul (Windows,
+Wine, Lutris, Steam/Proton) et lit le code de jumelage dedans.
 
-La PWA doit être servie en HTTPS (GitHub Pages :
-<https://alban2701.github.io/forever_companion/>) et son adresse doit
-figurer dans `ALLOWED_ORIGINS` (`https://alban2701.github.io`).
+```bash
+python3 tools/sync/push_savedvariables.py --install    # démarrage automatique (une seule fois)
+python3 tools/sync/push_savedvariables.py              # surveille en continu (Ctrl+C pour arrêter)
+python3 tools/sync/push_savedvariables.py --once       # envoie une fois et s'arrête
+python3 tools/sync/push_savedvariables.py --uninstall  # retire le démarrage automatique
+python3 tools/sync/push_savedvariables.py --setup      # réglages manuels
+```
 
-> Le **secret Battle.net** ne se saisit jamais dans la PWA, ni sur PC ni
-> sur téléphone : il reste uniquement dans Cloudflare. La PWA ne connaît
-> que l'adresse du relais, le nom du personnage et, seulement si vous
-> utilisez le script PC, le jeton de synchro.
+`--install` crée sous Linux le service systemd utilisateur
+`forever-companion-sync` (voir ses envois :
+`journalctl --user -u forever-companion-sync -f`), sous Windows un
+lanceur dans le dossier Démarrage, sous macOS un LaunchAgent. Le fichier
+[`tools/sync/forever-companion-sync.service`](../tools/sync/forever-companion-sync.service)
+est un modèle pour une installation systemd à la main.
 
-**Relais par défaut (`pwa/config.js`)**. Inscrivez l'adresse de votre
-relais dans `defaultRelayUrl`, puis publiez. Un nouvel utilisateur n'a
-alors plus rien à régler : il touche **« Voir mes personnages »**, tape le
-nom de son perso, et c'est tout.
+`--setup` écrit `~/.config/forever-companion/sync.ini` : autre relais
+(`url`), chemin du fichier (`file`), ou ancien mode avec `SYNC_TOKEN`
+(`token`, seulement pour un fichier sans code de jumelage). Les variables
+d'environnement `FC_RELAY_URL`, `FC_FILE` et `FC_SYNC_TOKEN` priment sur
+ce fichier.
 
-**Premier lancement** : l'appli affiche un accueil guidé. Avec un relais
-par défaut, le premier choix est **« Voir mes personnages »** (directement
-le nom du perso). Les autres choix :
+## 7. Sécurité : mode public, limites et jumelage
 
-- **« On m'a donné un lien ou un QR code »** : collez le lien, c'est tout.
-- **« Je règle moi-même »** (ou « J'utilise mon propre relais ») : étape 1,
-  l'adresse du relais (`https://` peut être omis). « Vérifier et
-  continuer » affiche le résultat ligne par ligne (relais joignable, clé
-  Battle.net présente, relais public).
-  Étape 2, les personnages : touchez un nom proposé (« Persos connus ») ou
-  tapez-le. Chaque nom est vérifié auprès de Battle.net avant d'être
-  ajouté, et c'est le nom exact renvoyé par Battle.net (avec ses accents)
-  qui est enregistré.
-- **« J'ai WoW et l'addon sur cet ordinateur »** : ouvre le fichier
-  `ForeverCompanion.lua`, sans relais.
+**Mode public (par défaut)**. N'importe qui peut consulter n'importe quel
+personnage, sans code d'accès : ces données sont publiques de toute façon
+(comme sur l'Armurerie). La clé Battle.net est protégée des abus :
 
-**Accents** : pour Battle.net, `Brêle` (ê) et `Brële` (ë) sont deux noms
-différents. Des boutons d'accents sont proposés sous le champ et, si le
-nom est introuvable, l'appli propose les noms proches qu'elle connaît
-(« Vouliez-vous dire : Brêle Étendard »). Les majuscules n'ont pas
-d'importance.
+- chaque réponse (personnage, guilde) est gardée 10 minutes dans le Cache
+  API de Cloudflare (gratuit, sans limite d'écriture) : 100 visites d'un
+  même perso = un seul appel à Battle.net ;
+- sans jeton, `?fresh=1` (bouton Mettre à jour) n'est suivi que si la
+  copie a plus de 2 minutes ;
+- chaque adresse IP est limitée (`RATE_LIMIT_PER_MINUTE`,
+  `BNET_LIMIT_PER_10_MIN`) ; au-delà, réponse 429 « Trop de demandes,
+  réessayez dans X min » ;
+- CORS : seules les adresses de `ALLOWED_ORIGINS` peuvent appeler le
+  relais depuis un navigateur.
 
-**Plusieurs personnages** : la barre en haut de la fiche liste les persos
-suivis (et ceux du fichier de l'addon). Un toucher pour changer de perso,
-**+ Ajouter** pour en suivre un autre. Un perso introuvable reste dans la
-barre avec « à vérifier » et un bouton **Corriger le nom**.
+**Jumelage**. Le code (12 caractères, environ 10^18 combinaisons) est créé
+par l'addon. Le relais range chaque fichier sous l'empreinte SHA-256 du
+code (`pair:<empreinte>`), jamais sous le code lui-même : plusieurs joueurs
+partagent le relais sans voir les sacs des autres. Un envoi n'est accepté
+que si le fichier contient lui-même ce code. Un fichier non renvoyé depuis
+90 jours est effacé tout seul. Code divulgué : `/fc nouveau-code` en jeu.
 
-**Réglages (⚙)** : persos suivis, connexion au relais (avec « Vérifier la
-connexion »), mise à jour automatique, QR code pour un autre appareil,
-ouverture d'un fichier de l'addon, et effacement des données.
+**Mode privé**. `PRIVATE` = `true` : toute lecture exige `SYNC_TOKEN`
+(comme dans les premières versions).
 
-**Configurer le téléphone sans rien taper** :
+Un jeton envoyé mais faux est toujours refusé, même en lecture publique.
 
-1. Sur le PC : **⚙** puis **Configurer un autre appareil (QR code)**.
-2. Scannez le QR code avec l'appareil photo du téléphone et ouvrez le lien.
-3. Confirmez « Régler l'appli avec le relais ... ? ». C'est tout.
-
-Par défaut, le QR code ne contient pas le code d'accès du PC : vous
-pouvez le partager avec un ami. Cochez **Inclure le code d'accès du PC**
-uniquement pour vos propres appareils (sacs et or).
-
-Le lien contient les réglages après le `#` de l'adresse : cette partie
-n'est jamais envoyée à GitHub, et la PWA l'efface de l'adresse dès
-qu'elle l'a lue. À défaut de QR code, « Copier le lien » permet de se
-l'envoyer (dans une note à soi-même par exemple), puis de le coller dans
-la partie « J'ai un lien de configuration » des réglages.
-
-**iPhone** : l'appli installée sur l'écran d'accueil a sa propre mémoire,
-séparée de Safari. Scannez donc le QR code **avant** d'installer l'appli
-(Partager puis « Sur l'écran d'accueil » depuis la page déjà configurée),
-ou collez le lien dans les réglages de l'appli installée. Sur Android
-(Chrome), l'appli installée et le navigateur partagent les réglages.
-
-Ensuite :
-
-- la synchro se fait toute seule à l'ouverture de l'appli et quand elle
-  revient au premier plan (au plus une fois toutes les 5 minutes) ;
-- le bouton **Mettre à jour** force une synchro immédiate (en ignorant le
-  cache de 10 minutes du relais) ;
-- hors ligne, l'appli affiche les dernières données reçues.
-
-Le jeton est gardé dans le navigateur du téléphone uniquement. Si vous
-perdez le téléphone, ou si quelqu'un a vu le QR code, changez
-`SYNC_TOKEN` sur Cloudflare puis sur le PC (`--setup`) et dans la PWA.
-
-## 7. En cas de problème
+## 8. En cas de problème
 
 | Message | Cause probable | Solution |
 |---|---|---|
-| `Code d'accès refusé` | jeton différent entre l'appareil et Cloudflare | recopiez-le, attention aux espaces |
-| `relais injoignable (... origine non autorisée)` | adresse du relais fausse, hors ligne, ou adresse de la PWA absente de `ALLOWED_ORIGINS` | vérifiez l'adresse ; `ALLOWED_ORIGINS` = `https://xxx.github.io` sans chemin |
+| Workflow « Publier le relais » : `Secrets ... manquants` | 4.4 incomplet | ajoutez `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID` |
+| Workflow : `Stockage KV « ... » introuvable` | nom du stockage différent | variable GitHub `KV_NAMESPACE_TITLE` ou `KV_NAMESPACE_ID` |
+| `relais injoignable (... origine non autorisée)` | adresse du relais fausse, ou adresse de l'appli absente de `ALLOWED_ORIGINS` | `ALLOWED_ORIGINS` = `https://xxx.github.io` sans chemin, dans `wrangler.toml` |
 | `Battle.net refuse la clé` | Client ID ou Secret faux | recopiez-les dans les secrets du Worker |
-| `Personnage « ... » introuvable` | nom mal écrit, personnage sous le niveau 10, ou créé il y a moins de 40 min | vérifiez l'orthographe exacte avec les accents |
-| `Trop de demandes depuis votre connexion` | limite par IP atteinte | attendre ; ajustez `RATE_LIMIT_PER_MINUTE` ou `BNET_LIMIT_PER_10_MIN` si besoin |
-| `Ce relais est privé` | `PRIVATE` vaut `true` | indiquez le code d'accès dans les réglages avancés, ou retirez `PRIVATE` |
-| `Aucun fichier reçu du PC` | le script PC n'a encore rien envoyé | `python3 tools/sync/push_savedvariables.py --once` |
-| `Liaison KV ADDON_KV manquante` | étape 4.2 incomplète | nom de variable exactement `ADDON_KV` |
-| Inventaire vide, « c'est normal » | pas de script PC (ou pas de WoW sur le PC) | normal : seules les infos Battle.net arrivent |
+| `Personnage « ... » introuvable` | orthographe, perso sous le niveau 10 ou créé il y a moins de 40 min | vérifiez le nom exact avec les accents |
+| `Guilde introuvable sur Battle.net` | guilde récente, ou forme du lien de guilde différente sur Forever | réessayez plus tard ; débogage : `/api/guild/<perso>?raw=1` avec le jeton |
+| `Trop de demandes depuis votre connexion` | limite par IP atteinte | attendre ; ajustez les limites si besoin |
+| `Ce relais est privé` | `PRIVATE` vaut `true` | jeton dans Réglages avancés, ou retirez `PRIVATE` |
+| `Rien reçu du PC pour ce code` | le PC n'a encore rien envoyé avec ce code | vérifiez le code (`/fc`), le journal `synchro.log`, puis `/reload` en jeu |
+| `Le code de jumelage ne correspond pas à celui du fichier` | code changé en jeu sans `/reload` | `/reload` en jeu |
+| `Liaison KV ADDON_KV manquante` | 4.2 incomplet | nom de liaison exactement `ADDON_KV` |
+| Installateurs absents (`telecharger/`) | workflow Pages en échec, ou Pages non activé | onglet Actions ; Settings, Pages, Source : GitHub Actions |
+| Les appareils gardent l'ancienne appli | `CACHE_VERSION` inchangé | changez-le dans `pwa/sw.js` |
 
-Les erreurs internes du relais sont visibles dans Cloudflare : Worker,
-onglet **Logs** (activez *Workers Logs*).
-
-## 8. Limites à connaître
+## 9. Limites à connaître
 
 - **Retard Battle.net** : l'API n'est mise à jour que 20 à 40 minutes après
   la déconnexion. Pendant ce temps, l'addon (plus récent) est affiché.
-- **Le jeu n'écrit le fichier qu'à la déconnexion ou au `/reload`** : en
-  pleine partie, le téléphone montre l'état du dernier `/reload`.
+- **Le jeu n'écrit le fichier qu'à la déconnexion ou au `/reload`.**
 - **Quotas gratuits Cloudflare** : 100 000 requêtes par jour et 1 000
-  écritures KV par jour, très au-dessus d'un usage personnel (une écriture
-  par envoi du PC, une par synchro Battle.net hors cache).
+  écritures KV par jour. Les écritures KV : un envoi du PC, une nouvelle
+  icône d'objet, un nouveau nom de perso connu ; le cache des réponses et
+  les compteurs par IP utilisent le Cache API, sans quota d'écriture.
 - **Données non officielles** : le comportement de l'API pour Forever vient
-  de retours de développeurs, pas d'une documentation Blizzard. Si
-  l'adresse change, adaptez `BNET_NAMESPACE` ou `CHARACTER_PATH`.
+  de retours de développeurs, pas d'une documentation Blizzard. Pas de vrai
+  modèle 3D : l'API ne fournit que des images (rendu `character-media`).
 
-## 9. Référence du relais
+## 10. Référence du relais
 
-Les lectures (`/api/health`, `/api/character`, `/api/icons`, `/api/characters`) sont libres, avec cache et limite par IP. `/api/addon` exige toujours `Authorization: Bearer <SYNC_TOKEN>`. Avec `PRIVATE` = `true`, tout l'exige.
+Lectures libres (avec cache et limite par IP) : `/api/health`,
+`/api/character`, `/api/guild`, `/api/icons`, `/api/characters`.
+`/api/pair` exige l'en-tête `X-Pair-Code`. `/api/addon` exige toujours
+`Authorization: Bearer <SYNC_TOKEN>`. Avec `PRIVATE` = `true`, tout exige le jeton.
 
 | Route | Rôle |
 |---|---|
-| `GET /api/health` | indique si la clé Battle.net et KV sont configurés (jamais leur valeur) |
+| `GET /api/health` | indique ce qui est configuré (clé Battle.net, KV, jumelage, mode public), jamais les valeurs |
 | `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
-| `GET /api/characters` | noms de persos connus, pour aider la saisie : ceux déjà trouvés sur Battle.net (mémorisés dans KV) et ceux de `ALLOWED_CHARACTERS` ; avec le jeton, aussi ceux du fichier de l'addon |
-| `GET /api/icons?ids=1,2,3` | icônes d'objets (API item-media, namespace `static-forever-eu`), 40 ID maximum, gardées 30 jours dans KV ; mêmes droits que `/api/character` |
-| `GET /api/addon` | dernier `ForeverCompanion.lua` reçu (en-tête `X-Uploaded-At`) |
-| `PUT /api/addon` | envoie un nouveau `ForeverCompanion.lua` (5 Mo maximum) |
+| `GET /api/guild/<nom>` | guilde du perso `<nom>` et ses membres, cache 10 min ; `?raw=1` (avec le jeton) renvoie les réponses brutes |
+| `GET /api/characters` | noms connus pour l'autocomplétion (jusqu'à 3 000 persos déjà trouvés, plus `ALLOWED_CHARACTERS` ; avec le jeton, ceux du fichier de `/api/addon`) |
+| `GET /api/icons?ids=1,2,3` | icônes d'objets (item-media, namespace static), 40 ID maximum, gardées 30 jours dans KV |
+| `GET /api/pair` | fichier de l'addon envoyé avec ce code (en-tête `X-Uploaded-At`) |
+| `PUT /api/pair` | envoi du fichier par le PC (5 Mo maximum, le code doit figurer dans le fichier) |
+| `GET /api/addon` | ancien mode : dernier fichier reçu avec le jeton |
+| `PUT /api/addon` | ancien mode : envoi avec le jeton |
+
+Clés de stockage : KV `pair:<sha256>` (fichiers jumelés, 90 jours),
+`icon:<id>` (icônes d'objets, 30 jours), `known:characters` (noms connus),
+`addon:savedvariables` (ancien mode). Cache API : `bnet:<slug>` et
+`guild:<chemin>` et `guildof:<slug>` (10 min), `spellicon:<id>` (30 jours),
+compteurs `rate:...`.
 
 Format renvoyé par `/api/character` (proche de celui de l'addon, pour que
-la PWA réutilise ses affichages) :
+l'appli réutilise ses affichages) :
 
 ```text
 source: "battlenet", fetchedAt, lastLogin (secondes Unix)
@@ -402,7 +396,6 @@ equipment[]  { slot, slotId, id, name, quality, itemLevel, enchants[], icon, too
              tooltip { binding, unique, slotName, subclass, weapon{damage, speed, dps}, armor, stats[{text, color, negated}],
                        durability, requirements[], spells[{text, color}], set{name, items[], effects[]}, description, sellPrice }
 talents      { trees[{ name, points, talents[{ name, rank, spellId, description, cost, range, castTime, cooldown, icon }] }], mainTree }
-             icon = URL spell-media, gardée 30 jours dans le cache Cloudflare
 professions[]{ name, rank, maxRank, secondary }
 recipes      { "<métier>": { recipes[{ name, id }] } }
 quests[]     { id, title, state: "inProgress" }
@@ -411,4 +404,14 @@ reputations[]{ name, standing, value, max, tier }
 achievements { points, count, recent[{ id, name, completedAt }] }
 stats[]      { label, value }
 errors       { "<section>": "message" }        sections que Battle.net n'a pas renvoyées
+```
+
+Format renvoyé par `/api/guild` :
+
+```text
+path, source: "battlenet", fetchedAt
+name, faction, realm, memberCount, achievementPoints, createdAt
+members[]    { name, slug, level, classId, className, raceId, raceName, rank, rankName }
+             triés par rang, puis niveau décroissant, puis nom
+errors       { guild?, roster? }
 ```
