@@ -93,14 +93,36 @@
       </div>
 
       <div data-step="chars" hidden>
-        <p id="chars-step-count" class="step-count muted small">Étape 2 sur 2</p>
-        <h2>Vos personnages</h2>
-        <p class="muted small">Ajoutez un ou plusieurs personnages. Vous pourrez en ajouter d'autres plus tard avec le bouton « + » au-dessus de la fiche.</p>
+        <!--
+          Avec un relais par défaut (config.js), cette étape EST l'accueil :
+          on demande tout de suite le nom du perso (voir setupWelcome).
+        -->
+        <div id="quick-intro" hidden>
+          <h1 class="welcome-title">Bienvenue</h1>
+          <p>Retrouvez vos personnages de WoW Forever sur votre téléphone : équipement, métiers, quêtes, réputations, hauts faits.</p>
+          <h2 class="quick-question">Quel est le nom de votre personnage ?</h2>
+          <p class="muted small">Tapez-le comme en jeu, ou touchez un nom proposé. Vous pourrez en ajouter d'autres ensuite.</p>
+        </div>
+        <div id="chars-intro">
+          <p id="chars-step-count" class="step-count muted small">Étape 2 sur 2</p>
+          <h2>Vos personnages</h2>
+          <p class="muted small">Ajoutez un ou plusieurs personnages. Vous pourrez en ajouter d'autres plus tard avec le bouton « + » au-dessus de la fiche.</p>
+        </div>
         <ul id="welcome-chars" class="char-list"></ul>
         <div id="welcome-picker"></div>
         <div class="step-actions">
           <button id="chars-back" class="btn btn-ghost" type="button" data-go="relay">Retour</button>
           <button id="welcome-done" class="btn btn-primary" type="button" disabled>Terminer</button>
+        </div>
+        <!-- Autres façons de commencer, en second plan (accueil rapide seulement) -->
+        <div id="quick-more" class="quick-more" hidden>
+          <p class="muted small">Autres façons de commencer :</p>
+          <ul>
+            <li><button class="link" type="button" data-go="link">J'ai reçu un lien ou un QR code</button></li>
+            <li><button class="link" type="button" data-go="file">J'ai WoW et l'addon sur cet ordinateur</button></li>
+            <li><button id="quick-demo" class="link" type="button">Voir un exemple</button></li>
+            <li><button class="link" type="button" data-go="relay">J'utilise mon propre relais</button></li>
+          </ul>
         </div>
       </div>
 

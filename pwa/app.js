@@ -565,7 +565,7 @@ function modelNode(c) {
   const img = remoteImg(url, { class: `pd-render ${pick[1]}`, alt: `Rendu de ${c.identity?.name ?? "personnage"}` },
     placeholder("Image du personnage non chargée (hors ligne ou serveur Blizzard injoignable)."));
   const box = el("div", { class: "pd-model" }, img, ilvl);
-  if (pick[1] === "raw") frameRender(box, img, url);
+  if (pick[1] === "raw") frameRender(img, url);
   return box;
 }
 
@@ -582,8 +582,9 @@ function modelNode(c) {
     rendus Blizzard habituels.
   - Le rectangle trouvé est mémorisé (state.renderBoxes) : pas de nouveau
     calcul, et le recadrage marche aussi hors ligne.
-  - ResizeObserver prévient quand la taille du cadre change (rotation du
-    téléphone, fenêtre redimensionnée) : on recalcule alors le placement.
+  - Le placement est exprimé en unités relatives au cadre (voir
+    placeRender) : rotation du téléphone ou fenêtre redimensionnée, il
+    reste juste sans rien recalculer.
 */
 const FALLBACK_BOX = { x0: 0.38, y0: 0.42, x1: 0.62, y1: 0.9 }; // fractions de la largeur / hauteur
 
@@ -613,25 +614,39 @@ async function findCharacterBox(url) {
   return { x0: x0 / w, y0: y0 / h, x1: (x1 + 1) / w, y1: (y1 + 1) / h };
 }
 
-function placeRender(box, img, r) {
-  const W = box.clientWidth, H = box.clientHeight;
+/*
+  Placement du rendu, en unités CSS relatives au cadre (cqw / cqh = 1 %
+  de la largeur / hauteur du cadre .pd-model, déclaré "container" dans le
+  CSS). Avant, on calculait des pixels à partir de la taille du cadre :
+  si l'image arrivait pendant que le cadre n'avait pas encore de taille
+  (appli en arrière-plan, fiche pas encore affichée...), le calcul était
+  abandonné et le personnage restait petit jusqu'au rafraîchissement.
+  Maintenant, seul le format de l'image est nécessaire ; c'est le
+  navigateur qui recalcule tout seul quand le cadre change de taille.
+
+  Le zoom : le personnage doit tenir dans 90 % de la largeur ET 84 % de la
+  hauteur du cadre ; on prend la plus petite des deux largeurs d'image.
+*/
+function placeRender(img, r) {
   const nw = img.naturalWidth, nh = img.naturalHeight;
-  if (!W || !H || !nw || !nh) return;
-  // Taille du personnage dans l'image d'origine, puis zoom pour qu'il remplisse
-  // 88 % de la hauteur (ou 90 % de la largeur) en laissant la place du niveau d'objet en bas.
-  const bw = (r.x1 - r.x0) * nw, bh = (r.y1 - r.y0) * nh;
-  const zoom = Math.min((W * 0.9) / bw, (H * 0.84) / bh);
-  const cx = ((r.x0 + r.x1) / 2) * nw * zoom, cy = ((r.y0 + r.y1) / 2) * nh * zoom;
+  if (!nw || !nh) return;
+  const ratio = nw / nh;                                   // largeur / hauteur de l'image
+  const fw = r.x1 - r.x0, fh = r.y1 - r.y0;                // taille du personnage (fractions de l'image)
+  const xc = (r.x0 + r.x1) / 2, yc = (r.y0 + r.y1) / 2;    // centre du personnage
+  // --w : largeur de l'image affichée (variable CSS réutilisée ci-dessous).
+  img.style.setProperty("--w", `min(90cqw / ${fw.toFixed(4)}, 84cqh * ${(ratio / fh).toFixed(4)})`);
   Object.assign(img.style, {
     inset: "auto", objectFit: "fill",
-    width: `${nw * zoom}px`, height: `${nh * zoom}px`,
-    left: `${W / 2 - cx}px`, top: `${H * 0.46 - cy}px`,
+    width: "var(--w)",
+    height: `calc(var(--w) / ${ratio.toFixed(4)})`,
+    left: `calc(50cqw - var(--w) * ${xc.toFixed(4)})`,
+    top: `calc(46cqh - var(--w) * ${(yc / ratio).toFixed(4)})`,
   });
 }
 
-function frameRender(box, img, url) {
+function frameRender(img, url) {
   let rect = state.renderBoxes?.[url] ?? null;
-  const update = () => placeRender(box, img, rect ?? FALLBACK_BOX);
+  const update = () => placeRender(img, rect ?? FALLBACK_BOX);
   img.addEventListener("load", () => {
     update();
     if (rect) return;
@@ -642,7 +657,6 @@ function frameRender(box, img, url) {
       update();
     }).catch(() => { /* CORS refusé ou hors ligne : on garde le cadrage moyen */ });
   });
-  if ("ResizeObserver" in window) new ResizeObserver(update).observe(box);
 }
 
 function slotNode(slot, side, item) {
@@ -1216,6 +1230,19 @@ function setupRevealButtons() {
 const wizard = { relayUrl: "", token: "", characters: [], apis: {}, picker: null };
 
 function showStep(name) {
+  // Accueil rapide (relais par défaut) : l'étape des persos sert d'accueil.
+  if (name === "start" && Sync.defaultRelayUrl()) {
+    wizard.relayUrl = Sync.defaultRelayUrl();
+    wizard.token = "";
+    name = "chars";
+  }
+  const quick = name === "chars" && wizard.relayUrl === Sync.defaultRelayUrl() && Boolean(Sync.defaultRelayUrl());
+  $("quick-intro").hidden = !quick;
+  $("quick-more").hidden = !quick;
+  $("chars-intro").hidden = quick;
+  $("chars-back").hidden = quick;
+  $("welcome-done").textContent = quick ? "Voir mes personnages" : "Terminer";
+  $("welcome").querySelector('[data-step="chars"]').classList.toggle("quick", quick);
   for (const step of $("welcome").querySelectorAll("[data-step]")) step.hidden = step.dataset.step !== name;
   const current = $("welcome").querySelector(`[data-step="${name}"]`);
   window.scrollTo(0, 0);
@@ -1279,7 +1306,10 @@ function setupWelcome() {
     }
     // « Retour » depuis les persos : vers l'accueil, ou vers l'étape du relais.
     if (go.id === "choice-public") $("chars-back").dataset.go = "start";
-    if (go.id === "choice-relay") $("chars-back").dataset.go = "relay";
+    if (go.dataset.go === "relay") {
+      $("chars-back").dataset.go = "relay";
+      wizard.relayUrl = "";
+    }
     $("chars-step-count").hidden = go.id === "choice-public" || (go.dataset.go === "chars" && wizard.relayUrl === defaultRelay);
     showStep(go.dataset.go);
   });
@@ -1315,6 +1345,9 @@ function setupWelcome() {
   dz.addEventListener("click", () => $("file-input").click());
   dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
   $("demo-btn").addEventListener("click", loadDemo);
+  $("quick-demo").addEventListener("click", loadDemo);
+  // Avec un relais par défaut, on arrive directement sur le nom du perso.
+  if (defaultRelay) showStep("start");
 }
 
 /* ======================================================================

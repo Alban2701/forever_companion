@@ -15,5 +15,5 @@
 "use strict";
 
 window.FOREVER_CONFIG = {
-  defaultRelayUrl: "",
+  defaultRelayUrl: "https://forever-relay.albangenta.workers.dev",
 };
