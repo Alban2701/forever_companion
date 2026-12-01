@@ -1,0 +1,31 @@
+# Forever Companion - relay/wrangler.toml
+# Configuration du relais pour "wrangler", l'outil de Cloudflare qui publie
+# un Worker. Le workflow .github/workflows/relay.yml l'utilise pour publier
+# relay/worker.js à chaque push qui touche le dossier relay/.
+#
+# Les SECRETS (BNET_CLIENT_ID, BNET_CLIENT_SECRET, SYNC_TOKEN) ne sont PAS
+# ici : ils restent sur Cloudflare, et une publication ne les touche jamais.
+
+name = "forever-relay"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Garde les variables ajoutées à la main dans le tableau de bord Cloudflare
+# (ALLOWED_CHARACTERS, PRIVATE, limites...) : wrangler ne les efface pas.
+# Celles écrites ci-dessous, elles, prennent la valeur de ce fichier.
+keep_vars = true
+
+[vars]
+ALLOWED_ORIGINS = "https://alban2701.github.io,http://localhost:8000"
+BNET_REGION = "eu"
+BNET_NAMESPACE = "profile-forever-eu"
+BNET_LOCALE = "fr_FR"
+CHARACTER_PATH = "/profile/wow/character/{slug}"
+
+# Stockage KV "forever-companion" (fichier de l'addon, icônes, noms connus).
+# L'identifiant est trouvé tout seul par le workflow (il remplace
+# __KV_NAMESPACE_ID__ avant de publier) : rien à copier ici.
+[[kv_namespaces]]
+binding = "ADDON_KV"
+id = "__KV_NAMESPACE_ID__"

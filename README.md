@@ -49,7 +49,8 @@ forever-companion/
 │   ├── demo/ForeverCompanion.lua  fichier d'exemple (données fictives)
 │   └── icons/                     icônes SVG originales + PNG générés
 ├── relay/
-│   └── worker.js                  relais Cloudflare Worker (clé Battle.net + stockage du fichier)
+│   ├── worker.js                  relais Cloudflare Worker (clé Battle.net + stockage du fichier)
+│   └── wrangler.toml              réglages de publication (workflow .github/workflows/relay.yml)
 ├── tests/
 │   ├── lua-parser.test.js         tests du parseur (node --test)
 │   ├── relay.test.html            tests du relais avec un faux Battle.net (navigateur)

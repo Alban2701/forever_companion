@@ -13,7 +13,7 @@ première fois. Tout est gratuit.
 1. [Principe](#1-principe)
 2. [Créer le jeton de synchro](#2-créer-le-jeton-de-synchro)
 3. [Créer la clé Battle.net](#3-créer-la-clé-battlenet)
-4. [Déployer le relais sur Cloudflare](#4-déployer-le-relais-sur-cloudflare)
+4. [Déployer le relais sur Cloudflare](#4-déployer-le-relais-sur-cloudflare) (publication automatique : 4.4)
 5. [Lancer l'envoi automatique sur le PC](#5-lancer-lenvoi-automatique-sur-le-pc)
 6. [Configurer la PWA sur le téléphone](#6-configurer-la-pwa-sur-le-téléphone)
 7. [En cas de problème](#7-en-cas-de-problème)
@@ -118,6 +118,37 @@ Toujours dans **Settings** du Worker, section **Variables and Secrets**, bouton 
 | `PRIVATE` | Text | facultatif : `true` pour un relais privé où toute lecture exige le jeton |
 | `RATE_LIMIT_PER_MINUTE` | Text | facultatif (`60`) : requêtes par minute et par adresse IP, sans jeton |
 | `BNET_LIMIT_PER_10_MIN` | Text | facultatif (`20`) : appels réels à Battle.net (hors cache) par IP et par 10 min, sans jeton |
+
+### 4.4 Publication automatique (recommandé)
+
+Une fois le relais créé (4.1 à 4.3), GitHub peut le republier tout seul
+à chaque modification de `relay/` : plus besoin de recoller `worker.js`.
+Le workflow [`.github/workflows/relay.yml`](../.github/workflows/relay.yml)
+utilise [`relay/wrangler.toml`](../relay/wrangler.toml). Les secrets
+Battle.net et `SYNC_TOKEN` restent sur Cloudflare et ne sont jamais touchés.
+
+1. **Jeton Cloudflare** : <https://dash.cloudflare.com/profile/api-tokens>,
+   bouton **Create Token**, modèle **Edit Cloudflare Workers** (*Use template*).
+   Dans *Account Resources*, choisissez votre compte ; dans *Zone Resources*,
+   **All zones**. Puis **Continue to summary** et **Create Token**.
+   Copiez le jeton (il ne sera plus affiché).
+2. **Identifiant du compte** : page d'accueil du tableau de bord Cloudflare,
+   menu **⋯** à côté du nom du compte puis **Copy account ID** (il est aussi
+   dans l'adresse : `dash.cloudflare.com/<identifiant>/...`).
+3. **Dans GitHub** : dépôt `forever_companion`, **Settings** puis
+   **Secrets and variables** puis **Actions**, bouton **New repository secret**,
+   deux fois :
+   - `CLOUDFLARE_API_TOKEN` : le jeton de l'étape 1 ;
+   - `CLOUDFLARE_ACCOUNT_ID` : l'identifiant de l'étape 2.
+4. **Premier essai** : onglet **Actions**, workflow **Publier le relais**,
+   bouton **Run workflow**. Une coche verte : c'est en ligne.
+
+Les variables de `[vars]` dans `relay/wrangler.toml` (dont
+`ALLOWED_ORIGINS`) remplacent celles du tableau de bord : modifiez-les dans
+ce fichier. Les autres variables du tableau de bord (`ALLOWED_CHARACTERS`,
+`PRIVATE`, limites) sont gardées (`keep_vars`). Le stockage KV
+`forever-companion` est retrouvé par son nom ; s'il porte un autre nom,
+ajoutez la variable GitHub `KV_NAMESPACE_TITLE` (ou `KV_NAMESPACE_ID`).
 
 **Mode public (par défaut)**. Comme une appli publique, n'importe qui
 peut consulter n'importe quel personnage avec l'appli, sans code d'accès :
