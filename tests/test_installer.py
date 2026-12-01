@@ -79,7 +79,9 @@ class InstallerTest(unittest.TestCase):
         exe.parent.mkdir()
         exe.write_bytes(b"programme v2")
         target = self.base / "app" / "ForeverCompanionSync"
+        # IS_MAC forcé à faux : sur macOS, le programme (.app) n'est pas copié (voir le test suivant).
         with mock.patch.object(installer, "FROZEN", True), \
+                mock.patch.object(installer, "IS_MAC", False), \
                 mock.patch.object(installer.sys, "executable", str(exe)), \
                 mock.patch.object(installer, "installed_exe", lambda: target):
             target.parent.mkdir()
@@ -87,6 +89,19 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(installer.copy_self(), target)
             self.assertEqual(target.read_bytes(), b"programme v2", "l'ancienne version est remplacée")
             self.assertEqual(installer.sync_command(target), [str(target), "--sync"])
+
+    def test_macos_le_programme_reste_en_place(self):
+        exe = self.base / "Applications" / "ForeverCompanion.app" / "Contents" / "MacOS" / "ForeverCompanion"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"programme")
+        target = self.base / "app" / "ForeverCompanionSync"
+        with mock.patch.object(installer, "FROZEN", True), \
+                mock.patch.object(installer, "IS_MAC", True), \
+                mock.patch.object(installer.sys, "executable", str(exe)), \
+                mock.patch.object(installer, "installed_exe", lambda: target):
+            self.assertEqual(installer.copy_self(), exe, "la synchro est lancée depuis le .app lui-même")
+            self.assertFalse(target.exists(), "rien n'est copié")
+            self.assertEqual(installer.sync_command(exe), [str(exe), "--sync"])
 
     def test_une_seule_synchro_et_arret_a_distance(self):
         port = 47000 + os.getpid() % 900
