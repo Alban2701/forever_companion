@@ -1139,12 +1139,17 @@ function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial =
     } catch (err) {
       const suggestions = Sync.suggestNames(name, (await knownNames(settings)).filter((n) => !isFollowed(n)));
       const notFound = err.status === 404;
-      status.replaceChildren(
+      /*
+        replaceChildren() écrit en toutes lettres "null" pour une valeur
+        null : on ne garde donc que les éléments réellement créés (filter).
+      */
+      status.replaceChildren(...[
         el("p", { class: "bad", text: notFound ? `« ${name} » est introuvable sur Battle.net.` : err.message }),
         suggestions.length ? el("p", { class: "suggest" }, el("span", { text: "Vouliez-vous dire : " }), suggestions.map(nameChip)) : null,
         notFound ? el("p", { class: "muted small", text: "Vérifiez les accents : pour Battle.net, ê (circonflexe) et ë (tréma) sont des lettres différentes. Les majuscules, elles, n'ont pas d'importance. Le perso doit aussi être niveau 10 ou plus, et Battle.net ne le connaît que 20 à 40 min après sa première déconnexion." }) : null,
         // Nom sûr mais perso trop récent, ou relais momentanément injoignable : on peut l'ajouter quand même.
-        err.status !== 403 && err.status !== 401 ? el("button", { type: "button", class: "link", "data-force": name, text: "Ajouter quand même" }) : null);
+        err.status !== 403 && err.status !== 401 ? el("button", { type: "button", class: "link", "data-force": name, text: "Ajouter quand même" }) : null,
+      ].filter(Boolean));
     } finally {
       addBtn.disabled = false;
     }
