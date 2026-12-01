@@ -118,15 +118,22 @@
       assertEqual(S.timeAgo(null, now), "date inconnue");
     });
 
-    test("lien de configuration : aller-retour avec accents et jeton", () => {
-      const link = S.buildSetupLink("https://alban2701.github.io/forever_companion/", { relayUrl: "https://r.example", character: "Brêle Étendard", token: "a&b=c" });
+    test("lien de configuration : aller-retour avec accents, plusieurs persos et jeton", () => {
+      const link = S.buildSetupLink("https://alban2701.github.io/forever_companion/", { relayUrl: "https://r.example", characters: ["Brêle Étendard", "Zoé"], token: "a&b=c" });
       assert(link.startsWith("https://alban2701.github.io/forever_companion/#fc-setup?"), link);
-      assertEqual(S.parseSetupLink(link), { relayUrl: "https://r.example", character: "Brêle Étendard", token: "a&b=c" });
+      assertEqual(S.parseSetupLink(link), { relayUrl: "https://r.example", characters: ["Brêle Étendard", "Zoé"], token: "a&b=c" });
       assertEqual(S.parseSetupLink(new URL(link).hash), S.parseSetupLink(link));
     });
 
-    test("lien de configuration : sans jeton, et adresses refusées", () => {
-      const link = S.buildSetupLink("https://x.example/", { relayUrl: "https://r.example", character: "Brêle" });
+    test("lien de configuration : partage sans le jeton", () => {
+      const link = S.buildSetupLink("https://x.example/", { relayUrl: "https://r.example", characters: ["Brêle"], token: "secret" }, { withToken: false });
+      assert(!link.includes("secret"), link);
+      assertEqual(S.parseSetupLink(link).characters, ["Brêle"]);
+    });
+
+    test("lien de configuration : ancien format (un seul perso), et adresses refusées", () => {
+      assertEqual(S.parseSetupLink("https://x.example/#fc-setup?relay=https%3A%2F%2Fr.example&character=Br%C3%AAle").characters, ["Brêle"]);
+      const link = S.buildSetupLink("https://x.example/", { relayUrl: "https://r.example", characters: [] });
       assertEqual(S.parseSetupLink(link).token, "");
       assert(!link.includes("token="));
       assertEqual(S.parseSetupLink("https://x.example/#fc-setup?relay=http%3A%2F%2Fpirate.example"), null);
@@ -134,23 +141,41 @@
       assertEqual(S.parseSetupLink("https://x.example/#reputations"), null);
     });
 
-    test("configuré avec jeton, ou avec seulement le personnage", () => {
-      assert(S.isConfigured({ relayUrl: "https://r", token: "t" }));
-      assert(S.isConfigured({ relayUrl: "https://r", character: "Brêle" }));
-      assert(!S.isConfigured({ relayUrl: "https://r" }));
-      assert(!S.isConfigured({ character: "Brêle", token: "t" }));
+    test("configuré avec jeton, ou avec au moins un personnage", () => {
+      assert(S.isConfigured({ relayUrl: "https://r", token: "t", characters: [] }));
+      assert(S.isConfigured({ relayUrl: "https://r", characters: ["Brêle"] }));
+      assert(!S.isConfigured({ relayUrl: "https://r", characters: [] }));
+      assert(!S.isConfigured({ characters: ["Brêle"], token: "t" }));
     });
 
-    test("réglages : nettoyage de l'adresse", () => {
+    test("réglages : nettoyage, doublons et ancien format", () => {
       const before = localStorage.getItem("foreverCompanion:settings");
       try {
-        const s = S.saveSettings({ relayUrl: " https://r.example// ", character: " Brêle ", token: " t " });
-        assertEqual(s, { relayUrl: "https://r.example", character: "Brêle", token: "t", auto: true });
+        const s = S.saveSettings({ relayUrl: " r.example// ", characters: [" Brêle  Étendard ", "brêle étendard", "Zoé"], token: " t " });
+        assertEqual(s, { relayUrl: "https://r.example", token: "t", characters: ["Brêle Étendard", "Zoé"], auto: true });
         assert(S.isConfigured(S.loadSettings()));
+        // Réglages enregistrés par l'ancienne version : un seul champ "character".
+        localStorage.setItem("foreverCompanion:settings", JSON.stringify({ relayUrl: "https://r", character: "Brêle", token: "" }));
+        assertEqual(S.loadSettings().characters, ["Brêle"]);
       } finally {
         if (before == null) localStorage.removeItem("foreverCompanion:settings");
         else localStorage.setItem("foreverCompanion:settings", before);
       }
+    });
+
+    test("noms sans accents et suggestions", () => {
+      assertEqual(S.foldName("Brêle Étendard"), "brele-etendard");
+      assertEqual(S.foldName("brële étendard"), "brele-etendard");
+      const known = ["Brêle Étendard", "Grokzug", "Zoé"];
+      // Mauvais accent : on propose le bon nom.
+      assertEqual(S.suggestNames("Brële Étendard", known), ["Brêle Étendard"]);
+      assertEqual(S.suggestNames("brele etendard", known), ["Brêle Étendard"]);
+      // Faute de frappe, début du nom.
+      assertEqual(S.suggestNames("Grokzig", known), ["Grokzug"]);
+      assertEqual(S.suggestNames("Bre", known), ["Brêle Étendard"]);
+      // Nom déjà exact, ou sans rapport : rien à proposer.
+      assertEqual(S.suggestNames("Brêle Étendard", known), []);
+      assertEqual(S.suggestNames("Thrall", known), []);
     });
 
     runTests();

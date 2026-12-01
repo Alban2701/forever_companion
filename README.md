@@ -159,7 +159,7 @@ cd pwa
 python -m http.server 8000      # ou "python3 -m http.server 8000"
 ```
 
-Ouvrez <http://localhost:8000>, cliquez sur **Charger un fichier** (ou glissez le fichier sur la zone), ou sur **Voir un exemple** pour tester sans le jeu.
+Ouvrez <http://localhost:8000>, choisissez **J'ai WoW et l'addon sur cet ordinateur** (ou glissez le fichier n'importe où sur la page), ou **Juste voir un exemple** pour tester sans le jeu.
 
 Pourquoi un serveur et pas un double-clic sur `index.html` ? Le service worker et le manifeste ne fonctionnent qu'en `http://localhost` ou en HTTPS, jamais en `file://`.
 
@@ -223,7 +223,7 @@ vert (OK) ou en rouge (ÉCHEC).
 
 - [ ] `python -m http.server 8000` dans `pwa/`, puis <http://localhost:8000>.
 - [ ] « Voir un exemple » affiche le personnage fictif.
-- [ ] Glissez votre vrai fichier sur la zone : message « Fichier chargé ».
+- [ ] Glissez votre vrai fichier sur la page : message « Fichier chargé ».
 - [ ] Fiche : nom, niveau 16, Orc, Démoniste, zone, or, répartition des talents.
 - [ ] Fiche : mannequin façon fenêtre Personnage (8 emplacements à gauche, 8 à droite, armes en bas), bordure à la couleur de la qualité ; toucher (ou survoler) un emplacement affiche l'infobulle de l'objet.
 - [ ] Après une synchro Battle.net : rendu du personnage au centre et icônes des objets (API officielle). Sans synchro : silhouette et noms d'emplacements.

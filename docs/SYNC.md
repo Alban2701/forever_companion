@@ -217,25 +217,50 @@ figurer dans `ALLOWED_ORIGINS` (`https://alban2701.github.io`).
 > que l'adresse du relais, le nom du personnage et, si vous l'utilisez,
 > le jeton de synchro.
 
-**Sur le PC** (une seule fois, on y a un clavier) :
+**Premier lancement** : l'appli affiche un accueil guidé avec trois choix.
 
-1. Ouvrez la PWA publiée, touchez **⚙**.
-2. Remplissez l'adresse du relais, le nom du personnage (`Brêle Étendard`)
-   et le jeton de synchro (facultatif avec `PUBLIC_READ`).
-3. **Tester** doit afficher « Relais OK · clé Battle.net : présente · stockage KV : présent ».
-4. **Enregistrer** : une première synchro se lance.
+- **« On m'a donné un lien ou un QR code »** : collez le lien, c'est tout.
+- **« Je règle moi-même »** : étape 1, l'adresse du relais (`https://` peut
+  être omis) et le code d'accès (`SYNC_TOKEN`, facultatif avec
+  `PUBLIC_READ`). « Vérifier et continuer » affiche le résultat ligne par
+  ligne (relais joignable, clé Battle.net présente, code accepté ou non).
+  Étape 2, les personnages : touchez un nom proposé (« Persos connus ») ou
+  tapez-le. Chaque nom est vérifié auprès de Battle.net avant d'être
+  ajouté, et c'est le nom exact renvoyé par Battle.net (avec ses accents)
+  qui est enregistré.
+- **« J'ai WoW et l'addon sur cet ordinateur »** : ouvre le fichier
+  `ForeverCompanion.lua`, sans relais.
 
-**Sur le téléphone, sans rien taper** :
+**Accents** : pour Battle.net, `Brêle` (ê) et `Brële` (ë) sont deux noms
+différents. Des boutons d'accents sont proposés sous le champ et, si le
+nom est introuvable, l'appli propose les noms proches qu'elle connaît
+(« Vouliez-vous dire : Brêle Étendard »). Les majuscules n'ont pas
+d'importance.
 
-1. Sur le PC : **⚙** puis **Configurer un autre appareil**. Un QR code s'affiche.
-2. Scannez-le avec l'appareil photo du téléphone et ouvrez le lien.
-3. Confirmez « Configurer la synchro avec le relais ... ? ». C'est tout.
+**Plusieurs personnages** : la barre en haut de la fiche liste les persos
+suivis (et ceux du fichier de l'addon). Un toucher pour changer de perso,
+**+ Ajouter** pour en suivre un autre. Un perso introuvable reste dans la
+barre avec « à vérifier » et un bouton **Corriger le nom**.
+
+**Réglages (⚙)** : persos suivis, connexion au relais (avec « Vérifier la
+connexion »), mise à jour automatique, QR code pour un autre appareil,
+ouverture d'un fichier de l'addon, et effacement des données.
+
+**Configurer le téléphone sans rien taper** :
+
+1. Sur le PC : **⚙** puis **Configurer un autre appareil (QR code)**.
+2. Scannez le QR code avec l'appareil photo du téléphone et ouvrez le lien.
+3. Confirmez « Régler l'appli avec le relais ... ? ». C'est tout.
+
+Décochez **Inclure le code d'accès** pour partager l'appli avec un ami :
+il ne verra que les infos Battle.net des persos autorisés
+(`ALLOWED_CHARACTERS`), jamais vos sacs ni votre or.
 
 Le lien contient les réglages après le `#` de l'adresse : cette partie
 n'est jamais envoyée à GitHub, et la PWA l'efface de l'adresse dès
 qu'elle l'a lue. À défaut de QR code, « Copier le lien » permet de se
 l'envoyer (dans une note à soi-même par exemple), puis de le coller dans
-le champ « Ou collez un lien de configuration » des réglages.
+la partie « J'ai un lien de configuration » des réglages.
 
 **iPhone** : l'appli installée sur l'écran d'accueil a sa propre mémoire,
 séparée de Safari. Scannez donc le QR code **avant** d'installer l'appli
@@ -247,7 +272,7 @@ Ensuite :
 
 - la synchro se fait toute seule à l'ouverture de l'appli et quand elle
   revient au premier plan (au plus une fois toutes les 5 minutes) ;
-- le bouton **Synchroniser** force une synchro immédiate (en ignorant le
+- le bouton **Mettre à jour** force une synchro immédiate (en ignorant le
   cache de 10 minutes du relais) ;
 - hors ligne, l'appli affiche les dernières données reçues.
 
@@ -259,14 +284,14 @@ perdez le téléphone, ou si quelqu'un a vu le QR code, changez
 
 | Message | Cause probable | Solution |
 |---|---|---|
-| `Jeton de synchro invalide` | jeton différent entre l'appareil et Cloudflare | recopiez-le, attention aux espaces |
+| `Code d'accès refusé` | jeton différent entre l'appareil et Cloudflare | recopiez-le, attention aux espaces |
 | `relais injoignable (... origine non autorisée)` | adresse du relais fausse, hors ligne, ou adresse de la PWA absente de `ALLOWED_ORIGINS` | vérifiez l'adresse ; `ALLOWED_ORIGINS` = `https://xxx.github.io` sans chemin |
 | `Battle.net refuse la clé` | Client ID ou Secret faux | recopiez-les dans les secrets du Worker |
 | `Personnage « ... » introuvable` | nom mal écrit, personnage sous le niveau 10, ou créé il y a moins de 40 min | vérifiez l'orthographe exacte avec les accents |
-| `non autorisé (variable ALLOWED_CHARACTERS)` | lecture sans jeton d'un nom absent de la liste | ajoutez-le à `ALLOWED_CHARACTERS`, ou indiquez le jeton dans les réglages |
+| `pas consultable sans code d'accès` | lecture sans jeton d'un nom absent de la liste | ajoutez-le à `ALLOWED_CHARACTERS`, ou indiquez le jeton dans les réglages |
 | `Aucun fichier reçu du PC` | le script PC n'a encore rien envoyé | `python3 tools/sync/push_savedvariables.py --once` |
 | `Liaison KV ADDON_KV manquante` | étape 4.2 incomplète | nom de variable exactement `ADDON_KV` |
-| `sections manquantes : ...` | Battle.net ne fournit pas cette partie pour Forever | normal si cela persiste ; regardez `?raw=1` |
+| Inventaire vide, « c'est normal » | pas de script PC (ou pas de WoW sur le PC) | normal : seules les infos Battle.net arrivent |
 
 Les erreurs internes du relais sont visibles dans Cloudflare : Worker,
 onglet **Logs** (activez *Workers Logs*).
@@ -286,12 +311,13 @@ onglet **Logs** (activez *Workers Logs*).
 
 ## 9. Référence du relais
 
-Toutes les routes exigent `Authorization: Bearer <SYNC_TOKEN>`.
+Toutes les routes exigent `Authorization: Bearer <SYNC_TOKEN>`, sauf `/api/health`, `/api/character`, `/api/icons` et `/api/characters` quand `PUBLIC_READ` est actif.
 
 | Route | Rôle |
 |---|---|
 | `GET /api/health` | indique si la clé Battle.net et KV sont configurés (jamais leur valeur) |
 | `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
+| `GET /api/characters` | noms de persos connus, pour aider la saisie : ceux de `ALLOWED_CHARACTERS` (seuls renvoyés sans jeton), ceux du fichier de l'addon et ceux déjà trouvés sur Battle.net (mémorisés dans KV) |
 | `GET /api/icons?ids=1,2,3` | icônes d'objets (API item-media, namespace `static-forever-eu`), 40 ID maximum, gardées 30 jours dans KV ; mêmes droits que `/api/character` |
 | `GET /api/addon` | dernier `ForeverCompanion.lua` reçu (en-tête `X-Uploaded-At`) |
 | `PUT /api/addon` | envoie un nouveau `ForeverCompanion.lua` (5 Mo maximum) |

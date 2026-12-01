@@ -26,25 +26,43 @@
   const SAME_SESSION_SECONDS = 60;
 
   /* ------------------------------------------------------------------
-     Réglages (adresse du relais, personnage, jeton)
+     Réglages : adresse du relais, code d'accès (jeton), personnages suivis.
      Le jeton est gardé dans le localStorage de CET appareil uniquement.
+     Avant, un seul personnage était enregistré (champ "character") :
+     loadSettings le convertit en liste "characters".
      ------------------------------------------------------------------ */
+
+  // Nettoie une liste de noms : espaces en trop retirés, doublons supprimés
+  // (deux noms qui donnent la même adresse Battle.net sont des doublons).
+  function cleanNames(names) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(names) ? names : []) {
+      const name = String(raw ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
+      const slug = characterSlug(name);
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      out.push(name);
+    }
+    return out;
+  }
 
   function loadSettings() {
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
-      return { relayUrl: s.relayUrl ?? "", character: s.character ?? "", token: s.token ?? "", auto: s.auto !== false };
+      const characters = cleanNames(Array.isArray(s.characters) ? s.characters : [s.character]);
+      return { relayUrl: s.relayUrl ?? "", token: s.token ?? "", characters, auto: s.auto !== false };
     } catch {
-      return { relayUrl: "", character: "", token: "", auto: true };
+      return { relayUrl: "", token: "", characters: [], auto: true };
     }
   }
 
   function saveSettings(s) {
     const clean = {
       // On retire les "/" finaux : "https://x.dev/" devient "https://x.dev".
-      relayUrl: String(s.relayUrl ?? "").trim().replace(/\/+$/, ""),
-      character: String(s.character ?? "").trim(),
+      relayUrl: normalizeRelayUrl(s.relayUrl),
       token: String(s.token ?? "").trim(),
+      characters: cleanNames(s.characters ?? (s.character ? [s.character] : [])),
       auto: s.auto !== false,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
@@ -52,27 +70,39 @@
   }
 
   /*
+    Adresse du relais tapée à la main : on tolère l'oubli de "https://"
+    et les "/" en trop. "forever-relay.moi.workers.dev/" devient
+    "https://forever-relay.moi.workers.dev".
+  */
+  function normalizeRelayUrl(text) {
+    let url = String(text ?? "").trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+    return url;
+  }
+
+  /*
     Configuré = on connaît le relais, et soit le jeton (accès complet),
-    soit au moins le personnage (lecture Battle.net seule, si le relais
+    soit au moins un personnage (lecture Battle.net seule, si le relais
     l'autorise avec PUBLIC_READ, voir docs/SYNC.md).
   */
-  const isConfigured = (s) => Boolean(s.relayUrl && (s.token || s.character));
+  const isConfigured = (s) => Boolean(s.relayUrl && (s.token || s.characters?.length));
 
   /* ------------------------------------------------------------------
      Lien de configuration (QR code)
      Les réglages sont placés après le "#" de l'adresse : cette partie
      (le "fragment") reste dans le navigateur et n'est JAMAIS envoyée au
      serveur qui héberge la PWA. Exemple :
-       https://x.github.io/forever_companion/#fc-setup?relay=...&character=...&token=...
+       https://x.github.io/forever_companion/#fc-setup?relay=...&character=A&character=B&token=...
      ------------------------------------------------------------------ */
 
   const SETUP_PREFIX = "#fc-setup?";
 
-  function buildSetupLink(pageUrl, settings) {
+  function buildSetupLink(pageUrl, settings, { withToken = true } = {}) {
     const url = new URL(pageUrl);
     // URLSearchParams encode les caractères spéciaux (accents, espaces, "&"...).
-    const params = new URLSearchParams({ relay: settings.relayUrl, character: settings.character ?? "" });
-    if (settings.token) params.set("token", settings.token);
+    const params = new URLSearchParams({ relay: settings.relayUrl });
+    for (const name of settings.characters ?? []) params.append("character", name);
+    if (withToken && settings.token) params.set("token", settings.token);
     url.hash = SETUP_PREFIX.slice(1) + params.toString();
     return url.href;
   }
@@ -86,7 +116,8 @@
     const relayUrl = (params.get("relay") ?? "").trim().replace(/\/+$/, "");
     // Sécurité : uniquement une adresse https (ou localhost pour les essais).
     if (!/^https:\/\/[^\s/]+/.test(relayUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(relayUrl)) return null;
-    return { relayUrl, character: (params.get("character") ?? "").trim(), token: (params.get("token") ?? "").trim() };
+    // getAll : le paramètre "character" peut apparaître plusieurs fois (un par personnage).
+    return { relayUrl, characters: cleanNames(params.getAll("character")), token: (params.get("token") ?? "").trim() };
   }
 
   // Même règle que le relais : "Brêle Étendard" -> "brêle-étendard".
@@ -95,8 +126,71 @@
   }
 
   /* ------------------------------------------------------------------
+     Noms avec accents
+     Pour Battle.net, "Brêle" (ê circonflexe) et "Brële" (ë tréma) sont deux
+     personnages différents. Pour aider, on compare les noms "sans accents" :
+     normalize("NFD") sépare chaque lettre de son accent ("ê" devient
+     "e" + "^"), puis on supprime les accents (\p{M} = "marque", une
+     expression régulière Unicode, d'où le drapeau "u").
+     ------------------------------------------------------------------ */
+
+  const foldName = (name) => characterSlug(name).normalize("NFD").replace(/\p{M}/gu, "");
+
+  /*
+    Distance de Levenshtein : nombre minimal de lettres à ajouter, retirer
+    ou changer pour passer d'un mot à l'autre ("brele" -> "breles" = 1).
+    Sert à proposer un nom proche en cas de faute de frappe.
+  */
+  function editDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  /*
+    Noms connus qui ressemblent au nom tapé : même nom sans les accents,
+    début identique, ou à une ou deux lettres près. Le nom exact (mêmes
+    accents) n'est pas proposé, puisqu'il est déjà juste.
+  */
+  function suggestNames(input, known) {
+    const wanted = foldName(input);
+    if (!wanted) return [];
+    const scored = [];
+    for (const name of cleanNames(known)) {
+      if (characterSlug(name) === characterSlug(input)) continue;
+      const f = foldName(name);
+      const score = f === wanted ? 0 : f.startsWith(wanted) || wanted.startsWith(f) ? 1
+        : editDistance(f, wanted) <= Math.max(1, Math.floor(wanted.length / 5)) ? 2 : -1;
+      if (score >= 0) scored.push([score, name]);
+    }
+    return scored.sort((a, b) => a[0] - b[0]).map(([, name]) => name).slice(0, 4);
+  }
+
+  /* ------------------------------------------------------------------
      Appels au relais
      ------------------------------------------------------------------ */
+
+  /*
+    Transforme une erreur technique en phrase compréhensible. err.status
+    est le code HTTP renvoyé par le relais (401, 403, 404...).
+  */
+  function explainError(err, { hasToken = false } = {}) {
+    if (err?.status === 401) {
+      return hasToken
+        ? "Code d'accès refusé par le relais. Vérifiez-le dans les réglages (il doit être identique à SYNC_TOKEN sur Cloudflare)."
+        : "Ce relais demande un code d'accès. Ajoutez-le dans les réglages, ou demandez à la personne qui gère le relais d'activer la lecture sans code (PUBLIC_READ).";
+    }
+    if (err?.status === 403) {
+      return "Ce personnage n'est pas consultable sans code d'accès. Ajoutez le code d'accès, ou faites ajouter le nom à ALLOWED_CHARACTERS sur le relais.";
+    }
+    return err?.message ?? String(err);
+  }
 
   /*
     AbortController permet d'annuler un fetch : on l'utilise comme délai
@@ -119,15 +213,37 @@
         try { message = (await response.json()).error ?? message; } catch { /* réponse non JSON */ }
         const err = new Error(message);
         err.status = response.status;
+        err.message = explainError(err, { hasToken: Boolean(settings.token) });
         throw err;
       }
       return response;
     } catch (err) {
-      if (err.name === "AbortError") throw new Error("le relais ne répond pas (délai dépassé)");
-      if (err instanceof TypeError) throw new Error("relais injoignable (hors ligne, mauvaise adresse ou origine non autorisée)");
+      if (err.name === "AbortError") throw new Error("Le relais ne répond pas (délai dépassé). Réessayez plus tard.");
+      if (err instanceof TypeError) {
+        throw new Error("Relais injoignable : vérifiez l'adresse et la connexion. Si elles sont bonnes, l'adresse de cette appli doit figurer dans ALLOWED_ORIGINS sur Cloudflare.");
+      }
       throw err;
     } finally {
       clearTimeout(timer); // "finally" s'exécute dans tous les cas
+    }
+  }
+
+  // Vérifie le relais (route /api/health) : renvoie ce qu'il sait faire.
+  async function checkRelay(settings) {
+    return (await relayFetch(settings, "/api/health")).json();
+  }
+
+  /*
+    Noms de personnages que le relais connaît (route /api/characters) :
+    ceux autorisés sans code, ceux du fichier de l'addon et ceux déjà
+    consultés. Un relais plus ancien n'a pas cette route : liste vide.
+  */
+  async function fetchKnownCharacters(settings) {
+    try {
+      const data = await (await relayFetch(settings, "/api/characters")).json();
+      return Array.isArray(data.characters) ? data.characters.map((c) => c?.name ?? c).filter(Boolean) : [];
+    } catch {
+      return [];
     }
   }
 
@@ -137,9 +253,9 @@
     return { text: await response.text(), uploadedAt };
   }
 
-  async function fetchCharacter(settings, { fresh = false } = {}) {
-    if (!settings.character) throw new Error("aucun personnage indiqué dans les réglages");
-    const path = `/api/character/${encodeURIComponent(characterSlug(settings.character))}${fresh ? "?fresh=1" : ""}`;
+  async function fetchCharacter(settings, name, { fresh = false } = {}) {
+    if (!characterSlug(name)) throw new Error("Nom de personnage vide.");
+    const path = `/api/character/${encodeURIComponent(characterSlug(name))}${fresh ? "?fresh=1" : ""}`;
     return (await relayFetch(settings, path)).json();
   }
 
@@ -154,21 +270,28 @@
   }
 
   /*
-    Lance les deux téléchargements en parallèle. Promise.allSettled attend
-    les deux, même si l'un échoue : on garde ainsi ce qui a marché.
+    Lance tous les téléchargements en parallèle : le fichier de l'addon et
+    un appel Battle.net par personnage. Promise.allSettled attend tout,
+    même si certains échouent : on garde ainsi ce qui a marché.
+    "names" permet de ne mettre à jour que certains personnages.
   */
-  async function syncAll(settings, options) {
-    const [addon, api] = await Promise.allSettled([
+  async function syncAll(settings, { fresh = false, names = settings.characters, withAddon = true } = {}) {
+    const wantAddon = withAddon && Boolean(settings.token);
+    const [addon, ...apis] = await Promise.allSettled([
       // Sans jeton, le fichier de l'addon (sacs, or) n'est pas accessible : on ne le demande pas.
-      settings.token ? fetchAddon(settings) : Promise.resolve(null),
-      settings.character ? fetchCharacter(settings, options) : Promise.reject(new Error("aucun personnage indiqué")),
+      wantAddon ? fetchAddon(settings) : Promise.resolve(null),
+      ...names.map((n) => fetchCharacter(settings, n, { fresh })),
     ]);
+    const api = {}, apiErrors = {};
+    names.forEach((n, i) => {
+      if (apis[i].status === "fulfilled") api[characterSlug(n)] = apis[i].value;
+      else apiErrors[characterSlug(n)] = apis[i].reason;
+    });
     return {
       addon: addon.status === "fulfilled" ? addon.value : null,
-      addonSkipped: !settings.token,
+      addonSkipped: !wantAddon,
       addonError: addon.status === "rejected" ? addon.reason : null,
-      api: api.status === "fulfilled" ? api.value : null,
-      apiError: api.status === "rejected" ? api.reason : null,
+      api, apiErrors,
     };
   }
 
@@ -285,8 +408,9 @@
   }
 
   window.ForeverSync = {
-    loadSettings, saveSettings, isConfigured, characterSlug, buildSetupLink, parseSetupLink,
-    fetchAddon, fetchCharacter, fetchIcons, syncAll,
+    loadSettings, saveSettings, isConfigured, normalizeRelayUrl, characterSlug, foldName, suggestNames,
+    buildSetupLink, parseSetupLink, explainError,
+    checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchIcons, syncAll,
     findAddonKey, mergeCharacter, mergeQuests, timeAgo,
   };
 })();

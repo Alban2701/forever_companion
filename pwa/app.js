@@ -13,7 +13,8 @@
   Sources de données (partie 2) :
   - state.db  : ForeverCompanionDB, venu d'un fichier choisi à la main ou
                 du relais (envoyé par le PC) ;
-  - state.api : données Battle.net renvoyées par le relais.
+  - state.apiByChar : données Battle.net renvoyées par le relais, une
+                entrée par personnage suivi (voir roster()).
   Les deux sont fusionnées par ForeverSync.mergeCharacter (sync.js).
 */
 
@@ -38,16 +39,19 @@ const state = {
   fileName: null,
   loadedAt: null,
   addonUploadedAt: null, // date d'envoi par le PC, si le fichier vient du relais
-  api: null,         // données Battle.net (voir relay/worker.js, simplifyCharacter)
+  apiByChar: {},     // données Battle.net par personnage : { "brêle-étendard": {...} } (voir relay/worker.js, simplifyCharacter)
   lastSync: null,    // date (ms) de la dernière synchro réussie
   selected: null,    // clé "Nom-Royaume" du personnage affiché
   icons: {},         // { idObjet: adresse de l'icône } : mémorisé pour les objets venus de l'addon
   renderBoxes: {},   // { adresseDuRendu: rectangle occupé par le personnage } (voir frameRender)
+  charErrors: {},    // { slug: message } : dernier échec Battle.net par personnage (non mémorisé)
 };
 
 const Sync = window.ForeverSync;
-// Clé utilisée quand le personnage Battle.net n'existe pas dans le fichier de l'addon.
-const API_ONLY_SUFFIX = " (Battle.net)";
+// Préfixe des clés des personnages absents du fichier de l'addon : "bn:brêle-étendard".
+const API_KEY_PREFIX = "bn:";
+// Vrai si au moins un personnage a des données Battle.net.
+const anyApi = () => Object.keys(state.apiByChar).length > 0;
 
 // Raccourci pour document.getElementById
 const $ = (id) => document.getElementById(id);
@@ -181,13 +185,12 @@ function loadText(text, fileName, { quiet = false, uploadedAt = null } = {}) {
   state.fileName = fileName;
   state.loadedAt = Date.now();
   state.addonUploadedAt = uploadedAt;
-  // Par défaut : le dernier personnage exporté par l'addon, sinon le premier.
+  // Sans personnage choisi : le dernier joué d'après l'addon.
   const keys = Object.keys(db.characters);
-  state.selected = keys.includes(state.selected) ? state.selected
-    : keys.includes(db.lastCharacter) ? db.lastCharacter : keys[0];
+  if (!state.selected && keys.includes(db.lastCharacter)) state.selected = db.lastCharacter;
   save();
   render();
-  if (!quiet) showMessage(`Fichier « ${fileName} » chargé (${keys.length} personnage${keys.length > 1 ? "s" : ""}).`);
+  if (!quiet) showMessage(`Fichier chargé : ${keys.length} personnage${keys.length > 1 ? "s" : ""}.`);
 }
 
 /*
@@ -216,7 +219,7 @@ function save() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       db: state.db, fileName: state.fileName, loadedAt: state.loadedAt, selected: state.selected,
-      addonUploadedAt: state.addonUploadedAt, api: state.api, lastSync: state.lastSync, icons: state.icons,
+      addonUploadedAt: state.addonUploadedAt, apiByChar: state.apiByChar, lastSync: state.lastSync, icons: state.icons,
       renderBoxes: state.renderBoxes,
     }));
   } catch (err) {
@@ -227,18 +230,35 @@ function save() {
 function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (saved?.db?.characters || saved?.api) Object.assign(state, saved);
+    if (saved?.db?.characters || saved?.api || saved?.apiByChar) Object.assign(state, saved);
+    /*
+      Ancien format (un seul personnage Battle.net, dans "api") : on le
+      range sous le nom du personnage enregistré dans les réglages.
+    */
+    if (state.api) {
+      const name = Sync.loadSettings().characters[0] ?? state.api.identity?.name;
+      if (name && !state.apiByChar?.[Sync.characterSlug(name)]) state.apiByChar = { ...state.apiByChar, [Sync.characterSlug(name)]: state.api };
+      delete state.api;
+    }
+    if (!state.apiByChar || typeof state.apiByChar !== "object") state.apiByChar = {};
     if (!state.icons || typeof state.icons !== "object") state.icons = {};
+    state.charErrors = {};
   } catch (err) {
     console.warn("Données mémorisées illisibles, ignorées", err);
   }
 }
 
-function clearSaved() {
+function clearSaved({ quiet = false } = {}) {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* rien à faire */ }
-  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, api: null, lastSync: null, icons: {}, renderBoxes: {} });
+  Object.assign(state, { db: null, fileName: null, loadedAt: null, selected: null, addonUploadedAt: null, apiByChar: {}, lastSync: null, icons: {}, renderBoxes: {}, charErrors: {} });
   render();
-  showMessage("Données mémorisées effacées.");
+  if (!quiet) showMessage("Infos mémorisées effacées. Elles reviendront à la prochaine mise à jour.");
+}
+
+// Oublie les données Battle.net des personnages qui ne sont plus suivis.
+function pruneApi() {
+  const keep = new Set(Sync.loadSettings().characters.map(Sync.characterSlug));
+  for (const slug of Object.keys(state.apiByChar)) if (!keep.has(slug)) delete state.apiByChar[slug];
 }
 
 /* ======================================================================
@@ -246,57 +266,83 @@ function clearSaved() {
    ====================================================================== */
 
 /*
-  Liste des personnages affichables : ceux de l'addon, plus le personnage
-  Battle.net s'il n'a pas d'équivalent dans le fichier. Renvoie aussi la
-  clé de l'addon à laquelle les données Battle.net sont rattachées.
+  Liste des personnages affichables (la "barre des persos") :
+  1. ceux suivis dans les réglages, dans l'ordre où ils ont été ajoutés,
+     rattachés au fichier de l'addon s'il les contient ;
+  2. puis ceux du fichier de l'addon qui ne sont pas suivis.
+  Chaque entrée : { key, name, slug, addonKey, api }.
+    key      : identifiant unique (clé de l'addon, sinon "bn:<slug>") ;
+    slug     : nom pour Battle.net (null si le perso n'est pas suivi) ;
+    addonKey : clé "Nom-Royaume" dans le fichier de l'addon, ou null ;
+    api      : données Battle.net, ou null si pas encore chargées.
 */
-function characterKeys() {
-  const keys = Object.keys(state.db?.characters ?? {});
-  let apiKey = null;
-  if (state.api) {
-    apiKey = Sync.findAddonKey(state.db, state.api, Sync.loadSettings().character);
-    if (!apiKey) {
-      apiKey = (state.api.identity?.name ?? "Personnage") + API_ONLY_SUFFIX;
-      keys.push(apiKey);
-    }
+function roster() {
+  const settings = Sync.loadSettings();
+  const chars = state.db?.characters ?? {};
+  const entries = [];
+  for (const name of settings.characters) {
+    const slug = Sync.characterSlug(name);
+    const api = state.apiByChar[slug] ?? null;
+    const addonKey = Sync.findAddonKey(state.db, api, name);
+    entries.push({ key: addonKey ?? API_KEY_PREFIX + slug, name: api?.identity?.name ?? name, slug, addonKey, api });
   }
-  return { keys: keys.sort(), apiKey };
+  for (const k of Object.keys(chars).sort((a, b) => a.localeCompare(b, "fr"))) {
+    if (entries.some((e) => e.addonKey === k)) continue;
+    entries.push({ key: k, name: chars[k]?.identity?.name ?? k.split("-")[0], slug: null, addonKey: k, api: null });
+  }
+  return entries;
 }
 
-// Le personnage affiché, fusionné avec Battle.net s'il s'agit du même.
-function currentCharacter() {
-  const { apiKey } = characterKeys();
-  const addonChar = state.db?.characters?.[state.selected] ?? null;
-  const api = state.selected === apiKey ? state.api : null;
-  return Sync.mergeCharacter(addonChar, api);
+// Retrouve l'entrée choisie, même si sa clé a changé (perso apparu depuis dans le fichier de l'addon).
+function findEntry(entries, key) {
+  return entries.find((e) => e.key === key)
+    ?? (key?.startsWith(API_KEY_PREFIX) ? entries.find((e) => e.slug === key.slice(API_KEY_PREFIX.length)) : null)
+    ?? null;
+}
+
+// Le personnage affiché, fusion de l'addon et de Battle.net.
+function currentCharacter(entry = findEntry(roster(), state.selected)) {
+  const addonChar = entry?.addonKey ? state.db?.characters?.[entry.addonKey] ?? null : null;
+  return Sync.mergeCharacter(addonChar, entry?.api ?? null);
 }
 
 let currentSources = {};
 
 function render() {
-  const hasData = Boolean(state.db || state.api);
-  $("content").hidden = !hasData;
-  $("dropzone").classList.toggle("compact", hasData);
+  const settings = Sync.loadSettings();
+  const configured = Sync.isConfigured(settings);
+  const entries = roster();
+  const hasData = entries.length > 0;
+  // Premier lancement : ni réglages ni données, on affiche l'accueil guidé.
+  $("welcome").hidden = hasData || configured;
+  $("content").hidden = !(hasData || configured);
   renderSyncStatus();
-  if (!hasData) return;
 
-  const { keys, apiKey } = characterKeys();
-  if (!keys.includes(state.selected)) state.selected = apiKey ?? keys[0];
-  const select = $("char-select");
-  select.replaceChildren(...keys.map((k) => el("option", { value: k, text: k })));
-  select.value = state.selected;
-  $("char-picker").hidden = keys.length < 2;
+  const entry = findEntry(entries, state.selected) ?? entries[0] ?? null;
+  state.selected = entry?.key ?? null;
+  renderRoster(entries);
+  if ($("content").hidden) return;
+  if (!entry) {
+    $("content").dataset.view = "empty";
+    $("meta").textContent = "Aucun personnage pour l'instant : touchez « + Ajouter » pour en suivre un.";
+    return;
+  }
+  if (!entry.addonKey && !entry.api) {
+    $("content").dataset.view = "pending";
+    renderPending(entry);
+    return;
+  }
+  $("content").dataset.view = "full";
 
-  const { character: c, sources } = currentCharacter();
+  const { character: c, sources } = currentCharacter(entry);
   currentSources = sources;
   const parts = [];
-  if (state.db?.characters?.[state.selected]) {
-    parts.push(`Addon : export du ${formatDate(state.db.characters[state.selected])}`
-      + (state.addonUploadedAt ? ` (relais)` : state.fileName ? ` (${state.fileName})` : ""));
+  if (entry.api) parts.push(`Battle.net : état à la dernière déconnexion, ${Sync.timeAgo(entry.api.lastLogin ?? entry.api.fetchedAt)}`);
+  if (entry.addonKey) {
+    parts.push(`Addon : export du ${formatDate(state.db.characters[entry.addonKey])}`
+      + (state.addonUploadedAt ? " (envoyé par le PC)" : state.fileName ? ` (${state.fileName})` : ""));
   }
-  if (state.selected === apiKey && state.api) {
-    parts.push(`Battle.net : ${Sync.timeAgo(state.api.lastLogin ?? state.api.fetchedAt)}`);
-  }
+  if (state.lastSync) parts.push(`vérifié ${Sync.timeAgo(state.lastSync / 1000)}`);
   $("meta").textContent = parts.join(" · ");
 
   renderSheet(c);
@@ -305,6 +351,62 @@ function render() {
   renderQuests(c);
   renderReputations(c);
   renderAchievements(c);
+}
+
+/*
+  Barre des personnages : un bouton par perso (portrait, nom, niveau),
+  puis « + Ajouter ». Elle défile horizontalement sur téléphone.
+*/
+function renderRoster(entries) {
+  const chips = entries.map((e) => {
+    const id = e.api?.identity ?? state.db?.characters?.[e.addonKey]?.identity ?? {};
+    const active = e.key === state.selected;
+    const failed = Boolean(state.charErrors[e.slug]) && !e.api && !e.addonKey;
+    const sub = id.level ? `Niv. ${id.level}${id.class ? ` · ${id.class}` : ""}` : failed ? "à vérifier" : "pas encore chargé";
+    const initial = () => el("span", { class: "chip-avatar initial", text: (e.name[0] ?? "?").toUpperCase() });
+    const avatar = e.api?.media?.avatar;
+    return el("button", { type: "button", class: `chip${active ? " active" : ""}${failed ? " warn" : ""}`, "aria-pressed": String(active), "data-key": e.key },
+      avatar ? remoteImg(avatar, { class: "chip-avatar", width: 32, height: 32 }, initial) : initial(),
+      el("span", { class: "chip-text" }, el("span", { class: "chip-name", text: e.name }), el("span", { class: "chip-sub", text: sub })));
+  });
+  $("roster").replaceChildren(...chips,
+    el("button", { type: "button", class: "chip chip-add", "data-add": "", "aria-label": "Ajouter un personnage" },
+      el("span", { class: "chip-plus", "aria-hidden": "true", text: "+" }), el("span", { class: "chip-name", text: "Ajouter" })));
+  /*
+    Le perso actif doit être visible dans la barre : on la fait défiler
+    horizontalement si besoin (getBoundingClientRect donne la position à
+    l'écran). On ne touche pas au défilement vertical de la page.
+  */
+  const nav = $("roster");
+  const active = nav.querySelector(".chip.active");
+  if (active && !nav.closest("[hidden]")) {
+    const n = nav.getBoundingClientRect(), a = active.getBoundingClientRect();
+    if (a.right > n.right) nav.scrollLeft += a.right - n.right + 16;
+    else if (a.left < n.left) nav.scrollLeft -= n.left - a.left + 16;
+  }
+}
+
+/*
+  Personnage suivi dont on n'a encore aucune donnée : chargement en cours,
+  ou erreur (nom mal écrit, perso non autorisé...) avec de quoi corriger.
+*/
+function renderPending(entry) {
+  const err = state.charErrors[entry.slug];
+  $("meta").textContent = "";
+  const actions = el("div", { class: "row-actions" });
+  if (err) {
+    actions.append(
+      el("button", { type: "button", class: "btn btn-primary", "data-fix": entry.name, text: "Corriger le nom" }),
+      el("button", { type: "button", class: "btn btn-ghost", "data-retry": entry.name, text: "Réessayer" }),
+      el("button", { type: "button", class: "btn btn-ghost", "data-remove": entry.name, text: "Ne plus suivre" }));
+  } else if (!syncing) {
+    actions.append(el("button", { type: "button", class: "btn btn-primary", "data-retry": entry.name, text: "Charger ses infos" }));
+  }
+  fill("sheet", el("div", { class: "pending" },
+    el("p", { class: "hero-name", text: entry.name }),
+    err ? el("p", { class: "message error", text: err })
+      : el("p", { class: "muted", text: syncing ? "Chargement des infos Battle.net…" : "Infos pas encore chargées." }),
+    actions));
 }
 
 // Remplace le contenu d'une section
@@ -456,7 +558,7 @@ function modelNode(c) {
   const placeholder = (text) => () => el("div", { class: "pd-placeholder" }, silhouette(), el("p", { class: "muted small", text }));
   const ilvl = c.identity?.itemLevel ? el("p", { class: "pd-ilvl", text: `Niveau d'objet ${c.identity.itemLevel}` }) : null;
   if (!pick) {
-    const text = state.api ? "Battle.net n'a pas fourni de rendu pour ce personnage." : "Le rendu du personnage arrive avec la synchro Battle.net.";
+    const text = anyApi() ? "Battle.net n'a pas fourni de rendu pour ce personnage." : "Le rendu du personnage arrive avec les infos Battle.net.";
     return el("div", { class: "pd-model" }, placeholder(text)(), ilvl);
   }
   const url = m[pick[0]];
@@ -715,7 +817,7 @@ function renderInventory(c) {
 
   fill("inventory",
     sourceLine("inventory"),
-    !c.bags ? el("p", { class: "empty", text: "Les sacs viennent uniquement de l'addon (Battle.net ne les fournit pas)." }) : null,
+    !c.bags ? el("p", { class: "empty", text: "Les sacs et l'or viennent de l'addon, envoyés par le script PC (Battle.net ne les fournit pas). Sans WoW sur le PC ou sans le script, cette section reste vide : c'est normal." }) : null,
     total ? el("p", { class: "muted small", text: `Sacs : ${used} / ${total} emplacements utilisés · ${all.length} objets différents` }) : null,
     items.length
       ? el("ul", { class: "list" }, items.map((it) =>
@@ -819,7 +921,7 @@ function renderQuests(c) {
 function renderReputations(c) {
   const reps = asArray(c.reputations);
   if (!reps.length) {
-    return fill("reputations", el("p", { class: "empty", text: state.api ? "Aucune réputation renvoyée par Battle.net." : "Disponible après une synchro Battle.net (bouton « Synchroniser »)." }));
+    return fill("reputations", el("p", { class: "empty", text: anyApi() ? "Aucune réputation renvoyée par Battle.net." : "Disponible avec les infos Battle.net (suivez ce perso avec « + Ajouter »)." }));
   }
   const sorted = [...reps].sort((a, b) => num(b.tier, -1) - num(a.tier, -1) || num(b.value) - num(a.value));
   fill("reputations", sourceLine("reputations"), el("ul", { class: "list rep-list" }, sorted.map((r) =>
@@ -835,7 +937,7 @@ function renderReputations(c) {
 function renderAchievements(c) {
   const a = c.achievements;
   if (!a) {
-    return fill("achievements", el("p", { class: "empty", text: state.api ? "Aucun haut fait renvoyé par Battle.net." : "Disponible après une synchro Battle.net (bouton « Synchroniser »)." }));
+    return fill("achievements", el("p", { class: "empty", text: anyApi() ? "Aucun haut fait renvoyé par Battle.net." : "Disponible avec les infos Battle.net (suivez ce perso avec « + Ajouter »)." }));
   }
   const recent = asArray(a.recent);
   fill("achievements", sourceLine("achievements"),
@@ -848,36 +950,39 @@ function renderAchievements(c) {
 }
 
 /* ======================================================================
-   Synchronisation (relais)
+   Mise à jour des infos (synchronisation avec le relais)
    ====================================================================== */
 
-const AUTO_SYNC_MIN_INTERVAL = 5 * 60 * 1000; // pas plus d'une synchro auto toutes les 5 min
+const AUTO_SYNC_MIN_INTERVAL = 5 * 60 * 1000; // pas plus d'une mise à jour auto toutes les 5 min
 let syncing = false;
-let addonMissing = false; // vrai si le relais n'a encore reçu aucun fichier du PC
 
 function renderSyncStatus() {
   const settings = Sync.loadSettings();
   const btn = $("sync-btn");
   btn.disabled = syncing;
-  // On ne change que le texte : l'icône (un <svg>) reste en place et tourne pendant la synchro.
-  btn.querySelector(".btn-label").textContent = syncing ? "Synchro…" : "Synchroniser";
+  // On ne change que le texte : l'icône (un <svg>) reste en place et tourne pendant la mise à jour.
+  btn.querySelector(".btn-label").textContent = syncing ? "Mise à jour…" : "Mettre à jour";
   btn.classList.toggle("is-syncing", syncing);
   btn.hidden = !Sync.isConfigured(settings);
-  $("sync-status").textContent = [
-    state.lastSync ? `Dernière synchro : ${Sync.timeAgo(state.lastSync / 1000)}` : "",
-    addonMissing ? "Pas encore de fichier de l'addon (sacs, or, objectifs) : Battle.net seul." : "",
-  ].filter(Boolean).join(" · ");
   $("privacy-note").textContent = Sync.isConfigured(settings)
-    ? "Données mémorisées dans ce navigateur. La synchro passe uniquement par votre relais."
-    : "Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.";
+    ? "Infos mémorisées sur cet appareil. Elles passent uniquement par votre relais."
+    : "Infos lues sur cet appareil : rien n'est envoyé sur Internet.";
 }
 
+// Nom tel qu'enregistré dans les réglages, à partir de son slug.
+const nameForSlug = (slug) => Sync.loadSettings().characters.find((n) => Sync.characterSlug(n) === slug) ?? slug;
+
 /*
-  Récupère le fichier de l'addon et les données Battle.net depuis le
-  relais, puis met à jour l'affichage. "auto" = synchro déclenchée toute
-  seule (ouverture de l'appli) : on reste discret en cas d'échec.
+  Récupère le fichier de l'addon et les données Battle.net de chaque
+  personnage suivi, puis met à jour l'affichage.
+  - auto  : mise à jour déclenchée toute seule (ouverture de l'appli) :
+            on reste discret si tout va bien ;
+  - fresh : ignore le cache de 10 min du relais (bouton « Mettre à jour ») ;
+  - names : ne met à jour que ces personnages (et pas le fichier de l'addon).
+  L'absence de fichier de l'addon (pas de WoW ou pas de script sur le PC)
+  est normale : ce n'est jamais présenté comme une erreur.
 */
-async function syncNow({ auto = false, fresh = false } = {}) {
+async function syncNow({ auto = false, fresh = false, names = null } = {}) {
   const settings = Sync.loadSettings();
   if (!Sync.isConfigured(settings)) {
     if (!auto) openSettings();
@@ -885,68 +990,431 @@ async function syncNow({ auto = false, fresh = false } = {}) {
   }
   if (syncing) return;
   if (!navigator.onLine) {
-    if (!auto) showMessage("Hors ligne : affichage des dernières données mémorisées.", true);
+    if (!auto) showMessage("Hors ligne : affichage des dernières infos mémorisées.", true);
     return;
   }
   syncing = true;
-  renderSyncStatus();
+  render();
+  let problems = [], ok = false;
   try {
-    const result = await Sync.syncAll(settings, { fresh });
-    const notes = [];
+    const result = await Sync.syncAll(settings, { fresh, names: names ?? settings.characters, withAddon: !names });
     if (result.addon) {
       try {
         loadText(result.addon.text, "relais", { quiet: true, uploadedAt: result.addon.uploadedAt });
-        notes.push(`addon envoyé ${Sync.timeAgo(result.addon.uploadedAt)}`);
       } catch (err) {
-        notes.push(`addon illisible (${err.message})`);
+        problems.push(`Fichier de l'addon illisible : ${err.message}`);
       }
-    } else if (result.addonSkipped || result.addonError?.status === 404) {
-      /*
-        404 = le PC n'a encore envoyé aucun fichier. C'est normal si on
-        n'utilise que l'API Battle.net : ce n'est pas une erreur, on le
-        signale seulement discrètement sous la barre d'outils.
-      */
-      addonMissing = true;
-    } else if (result.addonError) {
-      notes.push(`addon : ${result.addonError.message}`);
+    } else if (result.addonError && result.addonError.status !== 404) {
+      // 404 = le PC n'a encore rien envoyé : normal sans le script PC, on ne dit rien.
+      problems.push(`Fichier de l'addon : ${result.addonError.message}`);
     }
-    if (result.addon) addonMissing = false;
-    if (result.api) {
-      state.api = result.api;
-      rememberIcons(result.api.equipment);
-      const missing = Object.keys(result.api.errors ?? {});
-      notes.push(`Battle.net OK${missing.length ? ` (sections manquantes : ${missing.join(", ")})` : ""}`);
-    } else if (result.apiError) {
-      notes.push(`Battle.net : ${result.apiError.message}`);
+    for (const [slug, data] of Object.entries(result.api)) {
+      state.apiByChar[slug] = data;
+      rememberIcons(data.equipment);
+      delete state.charErrors[slug];
     }
-    const ok = Boolean(result.addon || result.api);
+    for (const [slug, err] of Object.entries(result.apiErrors)) {
+      state.charErrors[slug] = err.message;
+      problems.push(`${nameForSlug(slug)} : ${err.message}`);
+    }
+    ok = Boolean(result.addon) || Object.keys(result.api).length > 0;
     if (ok) state.lastSync = Date.now();
     save();
-    render();
-    // notes ne peut être vide que si le seul souci est l'absence de fichier de l'addon.
-    if ((!auto || !ok) && notes.length) showMessage(`${ok ? "Synchronisé" : "Échec de la synchro"} : ${notes.join(" · ").replace(/\.+$/, "")}.`, !ok);
   } finally {
     syncing = false;
-    renderSyncStatus();
+    render();
   }
+  if (problems.length && (!auto || !ok)) showMessage(problems.join(" "), true);
+  else if (!auto && ok) showMessage("Infos à jour.");
+}
+
+/* ======================================================================
+   Ajout d'un personnage, avec aide pour les accents
+   Utilisé à trois endroits : l'accueil, les réglages et le bouton « + ».
+   ====================================================================== */
+
+// Lettres accentuées proposées sous le champ (difficiles à taper sur un clavier de PC).
+const ACCENTS = ["é", "è", "ê", "ë", "à", "â", "ä", "î", "ï", "ô", "ö", "û", "ü", "ç", "ñ"];
+
+// Insère du texte à la position du curseur dans un champ.
+function insertAtCursor(input, text) {
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.setRangeText(text, start, end, "end");
+  input.focus();
 }
 
 /*
-  <dialog> est un élément HTML natif de fenêtre modale : showModal()
-  l'ouvre par-dessus la page, close() le ferme. Un formulaire avec
-  method="dialog" ferme la fenêtre à l'envoi, sans recharger la page.
+  Noms que l'on peut proposer : ceux connus du relais (route
+  /api/characters), ceux du fichier de l'addon et ceux déjà suivis.
+  Le résultat est gardé (cache) pour chaque adresse de relais + jeton.
 */
+const knownCache = new Map();
+function knownNames(settings) {
+  const cacheKey = `${settings.relayUrl}|${settings.token}`;
+  if (!knownCache.has(cacheKey)) {
+    knownCache.set(cacheKey, settings.relayUrl ? Sync.fetchKnownCharacters(settings) : Promise.resolve([]));
+  }
+  return knownCache.get(cacheKey).then((fromRelay) => [
+    ...fromRelay,
+    ...Object.entries(state.db?.characters ?? {}).map(([k, c]) => c?.identity?.name ?? k.split("-")[0]),
+  ]);
+}
+
+/*
+  Crée le bloc "ajouter un personnage".
+  - getSettings() : réglages à utiliser (ceux du formulaire en cours d'édition) ;
+  - getFollowed() : noms déjà suivis (pour ne pas les reproposer) ;
+  - onAdd(nom, données Battle.net ou null) : appelé une fois le perso trouvé.
+  Le nom est vérifié auprès de Battle.net avant l'ajout : c'est le nom
+  renvoyé par Battle.net (avec ses vrais accents) qui est enregistré.
+*/
+function characterPicker({ getSettings, getFollowed = () => [], onAdd, initial = "" }) {
+  const input = el("input", {
+    type: "text", class: "picker-input", placeholder: "Nom du perso, ex. Brêle Étendard",
+    autocomplete: "off", autocapitalize: "words", spellcheck: "false", enterkeyhint: "go", "aria-label": "Nom du personnage",
+  });
+  input.value = initial;
+  const addBtn = el("button", { type: "button", class: "btn btn-primary", text: "Ajouter" });
+  const known = el("div", { class: "picker-known" });
+  const status = el("div", { class: "picker-status", role: "status" });
+  const accents = el("div", { class: "accent-bar" },
+    el("span", { class: "muted small", text: "Accents :" }),
+    ACCENTS.map((ch) => el("button", { type: "button", class: "accent", "data-ch": ch, tabindex: "-1", "aria-label": `Insérer ${ch}`, text: ch })));
+
+  // pointerdown + preventDefault : le champ garde le focus, le clavier du téléphone reste ouvert.
+  accents.addEventListener("pointerdown", (e) => { if (e.target.closest(".accent")) e.preventDefault(); });
+  accents.addEventListener("click", (e) => {
+    const b = e.target.closest(".accent");
+    if (b) insertAtCursor(input, b.dataset.ch);
+  });
+
+  const isFollowed = (name) => getFollowed().some((n) => Sync.characterSlug(n) === Sync.characterSlug(name));
+  const nameChip = (name) => el("button", { type: "button", class: "name-chip", "data-name": name, text: name });
+
+  // Une suggestion ou un nom connu touché : on l'ajoute directement.
+  const onChip = (e) => {
+    const b = e.target.closest(".name-chip");
+    if (b) tryAdd(b.dataset.name);
+  };
+  known.addEventListener("click", onChip);
+  status.addEventListener("click", (e) => {
+    onChip(e);
+    const force = e.target.closest("[data-force]");
+    if (force) finish(force.dataset.force, null);
+  });
+
+  function finish(name, data) {
+    input.value = "";
+    status.replaceChildren(el("p", { class: "ok", text: `Ajouté : ${name}${data?.identity?.level ? `, niveau ${data.identity.level}` : ""}${data?.identity?.class ? ` ${data.identity.class}` : ""}.` }));
+    onAdd(name, data);
+    refresh();
+  }
+
+  async function tryAdd(rawName) {
+    const name = String(rawName ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
+    const settings = getSettings();
+    if (!name) return status.replaceChildren(el("p", { class: "bad", text: "Tapez le nom du personnage." }));
+    if (isFollowed(name)) return status.replaceChildren(el("p", { class: "ok", text: `${name} est déjà dans la liste.` }));
+    if (!settings.relayUrl) return status.replaceChildren(el("p", { class: "bad", text: "Indiquez d'abord l'adresse du relais." }));
+    addBtn.disabled = true;
+    status.replaceChildren(el("p", { class: "muted", text: `Recherche de « ${name} » sur Battle.net…` }));
+    try {
+      const data = await Sync.fetchCharacter(settings, name);
+      finish(data.identity?.name ?? name, data);
+    } catch (err) {
+      const suggestions = Sync.suggestNames(name, (await knownNames(settings)).filter((n) => !isFollowed(n)));
+      const notFound = err.status === 404;
+      status.replaceChildren(
+        el("p", { class: "bad", text: notFound ? `« ${name} » est introuvable sur Battle.net.` : err.message }),
+        suggestions.length ? el("p", { class: "suggest" }, el("span", { text: "Vouliez-vous dire : " }), suggestions.map(nameChip)) : null,
+        notFound ? el("p", { class: "muted small", text: "Vérifiez les accents : pour Battle.net, ê (circonflexe) et ë (tréma) sont des lettres différentes. Les majuscules, elles, n'ont pas d'importance. Le perso doit aussi être niveau 10 ou plus, et Battle.net ne le connaît que 20 à 40 min après sa première déconnexion." }) : null,
+        // Nom sûr mais perso trop récent, ou relais momentanément injoignable : on peut l'ajouter quand même.
+        err.status !== 403 && err.status !== 401 ? el("button", { type: "button", class: "link", "data-force": name, text: "Ajouter quand même" }) : null);
+    } finally {
+      addBtn.disabled = false;
+    }
+  }
+
+  // Persos connus du relais, pas encore suivis : un toucher suffit pour les ajouter.
+  async function refresh() {
+    const list = [...new Set((await knownNames(getSettings())).map((n) => n.normalize("NFC")))].filter((n) => !isFollowed(n));
+    known.replaceChildren(...(list.length ? [el("span", { class: "muted small", text: "Persos connus, touchez pour ajouter : " }), ...list.slice(0, 12).map(nameChip)] : []));
+  }
+
+  addBtn.addEventListener("click", () => tryAdd(input.value));
+  input.addEventListener("keydown", (e) => {
+    // Entrée ajoute le perso (et n'envoie pas le formulaire des réglages).
+    if (e.key === "Enter") { e.preventDefault(); tryAdd(input.value); }
+  });
+  refresh();
+  return {
+    node: el("div", { class: "picker" }, known, el("div", { class: "picker-row" }, input, addBtn), accents, status),
+    refresh,
+    focus: () => input.focus(),
+    tryAdd,
+  };
+}
+
+// Liste des persos suivis, avec un bouton « Retirer » (réglages et accueil).
+function renderFollowedList(ul, names, onRemove) {
+  ul.replaceChildren(...(names.length ? names.map((n) => el("li", {},
+    el("span", { text: n }),
+    el("button", { type: "button", class: "link", "data-remove-name": n, "aria-label": `Retirer ${n}`, text: "Retirer" })))
+    : [el("li", { class: "empty", text: "Aucun personnage suivi pour l'instant." })]));
+  ul.onclick = (e) => {
+    const b = e.target.closest("[data-remove-name]");
+    if (b) onRemove(b.dataset.removeName);
+  };
+}
+
+/*
+  Vérifie le relais et affiche le résultat en langage clair, ligne par
+  ligne (✓ ok, ✗ problème, i information). Renvoie vrai si on peut
+  continuer (relais joignable et lecture possible).
+*/
+async function checkConnection(settings, out) {
+  const line = (kind, text) => el("li", { class: kind, text });
+  if (!settings.relayUrl) {
+    out.replaceChildren(line("bad", "Indiquez l'adresse du relais."));
+    return false;
+  }
+  out.replaceChildren(line("muted", "Vérification…"));
+  try {
+    const h = await Sync.checkRelay(settings);
+    const lines = [line("ok", "Relais joignable")];
+    lines.push(h.battlenet ? line("ok", "Clé Battle.net présente sur le relais")
+      : line("bad", "Clé Battle.net absente : ajoutez BNET_CLIENT_ID et BNET_CLIENT_SECRET sur Cloudflare"));
+    if (h.authenticated) lines.push(line("ok", "Code d'accès accepté : sacs, or et tous les persos"));
+    else lines.push(line("info", "Sans code d'accès : infos Battle.net des persos autorisés par le relais seulement"));
+    if (h.authenticated && !h.kv) lines.push(line("info", "Stockage KV absent sur le relais : pas de fichier de l'addon"));
+    out.replaceChildren(...lines);
+    return Boolean(h.battlenet);
+  } catch (err) {
+    out.replaceChildren(line("bad", err.message));
+    return false;
+  }
+}
+
+// Bouton « Afficher » à côté d'un code d'accès.
+function setupRevealButtons() {
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-reveal]");
+    if (!b) return;
+    const input = $(b.dataset.reveal);
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    b.textContent = show ? "Masquer" : "Afficher";
+  });
+}
+
+/* ======================================================================
+   Accueil guidé (premier lancement)
+   ====================================================================== */
+
+const wizard = { relayUrl: "", token: "", characters: [], apis: {}, picker: null };
+
+function showStep(name) {
+  for (const step of $("welcome").querySelectorAll("[data-step]")) step.hidden = step.dataset.step !== name;
+  const current = $("welcome").querySelector(`[data-step="${name}"]`);
+  window.scrollTo(0, 0);
+  // Sur ordinateur, on place le curseur dans le premier champ (sur téléphone, cela ouvrirait le clavier tout de suite).
+  if (matchMedia("(pointer: fine)").matches) current?.querySelector("input")?.focus();
+  if (name === "chars") renderWizardChars();
+}
+
+function renderWizardChars() {
+  renderFollowedList($("welcome-chars"), wizard.characters, (n) => {
+    wizard.characters = wizard.characters.filter((x) => x !== n);
+    renderWizardChars();
+  });
+  $("welcome-done").disabled = !(wizard.characters.length || wizard.token);
+  if (!wizard.picker) {
+    wizard.picker = characterPicker({
+      getSettings: () => ({ relayUrl: wizard.relayUrl, token: wizard.token, characters: wizard.characters }),
+      getFollowed: () => wizard.characters,
+      onAdd: (name, data) => {
+        wizard.characters.push(name);
+        if (data) wizard.apis[Sync.characterSlug(name)] = data;
+        renderWizardChars();
+      },
+    });
+    $("welcome-picker").replaceChildren(wizard.picker.node);
+  }
+  wizard.picker.refresh();
+}
+
+// Enregistre des réglages complets puis lance une première mise à jour.
+function applySettings(settings, apis = {}) {
+  const saved = Sync.saveSettings(settings);
+  Object.assign(state.apiByChar, apis);
+  pruneApi();
+  if (saved.characters[0]) state.selected = API_KEY_PREFIX + Sync.characterSlug(saved.characters[0]);
+  state.lastSync = null;
+  save();
+  render();
+  syncNow({ auto: true });
+}
+
+function setupWelcome() {
+  $("welcome").addEventListener("click", (e) => {
+    const go = e.target.closest("[data-go]");
+    if (go) showStep(go.dataset.go);
+  });
+
+  $("welcome-link-ok").addEventListener("click", () => {
+    const setup = Sync.parseSetupLink($("welcome-link").value);
+    if (!setup) {
+      $("welcome-link-status").textContent = "Ce lien n'est pas un lien de configuration. Il doit contenir « #fc-setup? ».";
+      $("welcome-link-status").className = "status bad";
+      return;
+    }
+    applySettings({ ...setup, auto: true });
+    showMessage("Appli configurée. Chargement de vos persos…");
+  });
+
+  $("welcome-relay-ok").addEventListener("click", async () => {
+    wizard.relayUrl = Sync.normalizeRelayUrl($("welcome-relay").value);
+    wizard.token = $("welcome-token").value.trim();
+    $("welcome-relay").value = wizard.relayUrl;
+    const btn = $("welcome-relay-ok");
+    btn.disabled = true;
+    const ok = await checkConnection(wizard, $("welcome-relay-status"));
+    btn.disabled = false;
+    if (ok) showStep("chars");
+  });
+
+  $("welcome-done").addEventListener("click", () => {
+    applySettings({ relayUrl: wizard.relayUrl, token: wizard.token, characters: wizard.characters, auto: true }, wizard.apis);
+    showMessage("C'est prêt ! Changez de perso avec la barre du haut, et touchez « + » pour en ajouter.");
+  });
+
+  const dz = $("dropzone");
+  dz.addEventListener("click", () => $("file-input").click());
+  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
+  $("demo-btn").addEventListener("click", loadDemo);
+}
+
+/* ======================================================================
+   Réglages
+   <dialog> est un élément HTML natif de fenêtre modale : showModal()
+   l'ouvre par-dessus la page, close() le ferme. Un formulaire avec
+   method="dialog" ferme la fenêtre à l'envoi, sans recharger la page.
+   Les modifications sont faites sur un brouillon ("draft"), appliqué
+   seulement avec « Enregistrer ».
+   ====================================================================== */
+
+const draft = { characters: [], apis: {}, picker: null };
+
+// Réglages tels qu'ils sont dans le formulaire (pas encore enregistrés).
+function formSettings() {
+  const form = $("settings-form");
+  return {
+    relayUrl: Sync.normalizeRelayUrl(form.relayUrl.value),
+    token: form.token.value.trim(),
+    characters: draft.characters,
+    auto: form.auto.checked,
+  };
+}
+
+function renderDraftChars() {
+  renderFollowedList($("settings-chars"), draft.characters, (n) => {
+    draft.characters = draft.characters.filter((x) => x !== n);
+    renderDraftChars();
+  });
+}
+
 function openSettings() {
   const s = Sync.loadSettings();
   const form = $("settings-form");
   form.relayUrl.value = s.relayUrl;
-  form.character.value = s.character;
   form.token.value = s.token;
+  form.token.type = "password";
+  form.querySelector("[data-reveal]").textContent = "Afficher";
   form.auto.checked = s.auto;
   form.setupLink.value = "";
-  $("settings-test").textContent = "";
-  $("share-btn").hidden = !Sync.isConfigured(s);
+  $("settings-test").replaceChildren();
+  draft.characters = [...s.characters];
+  draft.apis = {};
+  renderDraftChars();
+  if (!draft.picker) {
+    draft.picker = characterPicker({
+      getSettings: formSettings,
+      getFollowed: () => draft.characters,
+      onAdd: (name, data) => {
+        draft.characters.push(name);
+        if (data) draft.apis[Sync.characterSlug(name)] = data;
+        renderDraftChars();
+      },
+    });
+    $("settings-picker").replaceChildren(draft.picker.node);
+  } else {
+    draft.picker.refresh();
+  }
   $("settings-dialog").showModal();
+}
+
+function saveSettingsForm() {
+  const before = Sync.loadSettings();
+  const next = formSettings();
+  Sync.saveSettings(next);
+  Object.assign(state.apiByChar, draft.apis);
+  // Nouveau relais ou nouveau code : les anciennes infos Battle.net ne sont peut-être plus valables.
+  if (before.relayUrl !== next.relayUrl || before.token !== next.token) state.charErrors = {};
+  pruneApi();
+  save();
+  render();
+  if (Sync.isConfigured(Sync.loadSettings())) syncNow();
+}
+
+/* ======================================================================
+   Ajout rapide d'un personnage (bouton « + » de la barre des persos)
+   ====================================================================== */
+
+function openAdd({ initial = "", replace = null } = {}) {
+  const settings = Sync.loadSettings();
+  if (!settings.relayUrl) {
+    // Sans relais, on ne peut pas interroger Battle.net : on règle d'abord le relais.
+    showMessage("Pour suivre un perso, indiquez d'abord l'adresse du relais dans les réglages.", true);
+    openSettings();
+    return;
+  }
+  const picker = characterPicker({
+    getSettings: Sync.loadSettings,
+    getFollowed: () => Sync.loadSettings().characters.filter((n) => n !== replace),
+    initial,
+    onAdd: (name, data) => {
+      const s = Sync.loadSettings();
+      // "Corriger le nom" : le nouveau nom prend la place de l'ancien.
+      const list = replace ? s.characters.map((n) => (n === replace ? name : n)) : [...s.characters, name];
+      Sync.saveSettings({ ...s, characters: replace && !list.includes(name) ? [...list, name] : list });
+      const slug = Sync.characterSlug(name);
+      if (data) state.apiByChar[slug] = data;
+      delete state.charErrors[slug];
+      pruneApi();
+      state.selected = API_KEY_PREFIX + slug;
+      save();
+      render();
+      $("add-dialog").close();
+      showMessage(`${name} ajouté.`);
+      if (!data) syncNow({ names: [name] });
+    },
+  });
+  $("add-picker").replaceChildren(picker.node);
+  $("add-dialog").showModal();
+  // Un nom à corriger : on le vérifie tout de suite pour afficher les suggestions.
+  if (initial) picker.tryAdd(initial);
+  else if (matchMedia("(pointer: fine)").matches) picker.focus();
+}
+
+function removeCharacter(name) {
+  const s = Sync.loadSettings();
+  Sync.saveSettings({ ...s, characters: s.characters.filter((n) => n !== name) });
+  pruneApi();
+  state.selected = null;
+  save();
+  render();
+  showMessage(`${name} n'est plus suivi.`);
 }
 
 /* ======================================================================
@@ -989,15 +1457,29 @@ function qrSvg(text) {
 // Adresse de la PWA elle-même, sans "#..." ni "?..." (ex. https://x.github.io/forever_companion/).
 const pageUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
 
-function openShare() {
-  const settings = Sync.loadSettings();
-  const link = Sync.buildSetupLink(pageUrl(), settings);
+let shareSettings = null;
+
+function drawShare() {
+  const withToken = Boolean(shareSettings.token) && $("share-with-token").checked;
+  const link = Sync.buildSetupLink(pageUrl(), shareSettings, { withToken });
   $("share-qr").replaceChildren(qrSvg(link));
   $("share-link").value = link;
   $("share-copy").textContent = "Copier le lien";
+  $("share-token-note").textContent = withToken
+    ? "Ce code contient votre code d'accès : ne le montrez qu'à vos propres appareils."
+    : "Sans code d'accès, l'autre appareil ne verra que les infos Battle.net des persos autorisés par le relais : vous pouvez le partager avec un ami.";
+}
+
+function openShare() {
+  shareSettings = formSettings();
+  if (!shareSettings.relayUrl) {
+    $("settings-test").replaceChildren(el("li", { class: "bad", text: "Indiquez d'abord l'adresse du relais." }));
+    return;
+  }
+  $("share-token-row").hidden = !shareSettings.token;
+  $("share-with-token").checked = true;
   $("share-local").hidden = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  $("share-token-note").hidden = !settings.token;
-  $("settings-dialog").close();
+  drawShare();
   $("share-dialog").showModal();
 }
 
@@ -1019,70 +1501,85 @@ async function copyShareLink() {
   La confirmation évite qu'un lien piégé redirige l'appli vers un autre relais.
 */
 function applySetupLinkFromUrl() {
-  const setup = Sync.parseSetupLink(location.hash);
   if (!location.hash.startsWith("#fc-setup")) return false;
+  const setup = Sync.parseSetupLink(location.hash);
   history.replaceState(null, "", location.pathname + location.search);
   if (!setup) {
     showMessage("Lien de configuration invalide (l'adresse du relais doit commencer par https://).", true);
     return false;
   }
   const host = new URL(setup.relayUrl).host;
-  const who = setup.character ? ` pour « ${setup.character} »` : "";
-  if (!window.confirm(`Configurer la synchro avec le relais ${host}${who} ?`)) return false;
-  Sync.saveSettings({ ...Sync.loadSettings(), ...setup, auto: true });
-  state.lastSync = null; // force une synchro immédiate
-  showMessage("Synchro configurée sur cet appareil.");
+  const who = setup.characters.length ? ` pour ${setup.characters.join(", ")}` : "";
+  if (!window.confirm(`Régler l'appli avec le relais ${host}${who} ?`)) return false;
+  // Les persos déjà suivis sur cet appareil sont gardés.
+  const current = Sync.loadSettings();
+  applySettings({ ...current, relayUrl: setup.relayUrl, token: setup.token, characters: [...current.characters, ...setup.characters], auto: true });
+  showMessage("Appli configurée sur cet appareil.");
   return true;
-}
-
-async function testRelay() {
-  const form = $("settings-form");
-  const out = $("settings-test");
-  const relayUrl = form.relayUrl.value.trim().replace(/\/+$/, "");
-  out.textContent = "Test en cours…";
-  try {
-    const token = form.token.value.trim();
-    const response = await fetch(`${relayUrl}/api/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-    out.textContent = `Relais OK · clé Battle.net : ${data.battlenet ? "présente" : "MANQUANTE"} · stockage KV : ${data.kv ? "présent" : "MANQUANT"}`
-      + (data.authenticated === false ? " · sans jeton : Battle.net seul (pas de sacs ni d'or)" : "");
-  } catch (err) {
-    out.textContent = `Échec : ${err instanceof TypeError ? "relais injoignable (adresse, réseau ou ALLOWED_ORIGINS)" : err.message}`;
-  }
 }
 
 function setupSync() {
   $("sync-btn").addEventListener("click", () => syncNow({ fresh: true }));
   $("settings-btn").addEventListener("click", openSettings);
-  $("settings-test-btn").addEventListener("click", testRelay);
+  $("settings-test-btn").addEventListener("click", () => checkConnection(formSettings(), $("settings-test")));
   $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
   $("share-btn").addEventListener("click", openShare);
+  $("share-with-token").addEventListener("change", drawShare);
   $("share-copy").addEventListener("click", copyShareLink);
   $("share-close").addEventListener("click", () => $("share-dialog").close());
+  $("add-close").addEventListener("click", () => $("add-dialog").close());
   // Coller un lien de configuration remplit les champs tout seul.
   $("settings-form").setupLink.addEventListener("input", (e) => {
     const setup = Sync.parseSetupLink(e.target.value);
     if (!setup) return;
     const form = $("settings-form");
     form.relayUrl.value = setup.relayUrl;
-    form.character.value = setup.character;
     form.token.value = setup.token;
+    for (const n of setup.characters) if (!draft.characters.includes(n)) draft.characters.push(n);
+    renderDraftChars();
     e.target.value = "";
-    $("settings-test").textContent = "Lien reconnu : vérifiez puis enregistrez.";
+    $("settings-test").replaceChildren(el("li", { class: "ok", text: "Lien reconnu : vérifiez puis enregistrez." }));
   });
-  $("settings-form").addEventListener("submit", () => {
-    const form = $("settings-form");
-    Sync.saveSettings({
-      relayUrl: form.relayUrl.value, character: form.character.value,
-      token: form.token.value, auto: form.auto.checked,
-    });
-    renderSyncStatus();
-    if (Sync.isConfigured(Sync.loadSettings())) syncNow();
+  $("settings-form").addEventListener("submit", saveSettingsForm);
+  // Entrée dans un champ du formulaire n'enregistre pas par surprise (sauf dans le champ du perso, géré à part).
+  $("settings-form").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.matches("input[name]")) e.preventDefault();
+  });
+
+  $("clear-btn").addEventListener("click", () => {
+    $("settings-dialog").close();
+    clearSaved();
+  });
+  $("reset-btn").addEventListener("click", () => {
+    if (!window.confirm("Effacer les réglages et les infos de cet appareil ?")) return;
+    try { localStorage.clear(); } catch { /* rien à faire */ }
+    $("settings-dialog").close();
+    clearSaved({ quiet: true });
+    showStep("start");
+  });
+
+  // Barre des persos : choisir un perso, ou « + Ajouter ».
+  $("roster").addEventListener("click", (e) => {
+    if (e.target.closest("[data-add]")) return openAdd();
+    const chip = e.target.closest("[data-key]");
+    if (!chip) return;
+    state.selected = chip.dataset.key;
+    save();
+    render();
+    const entry = findEntry(roster(), state.selected);
+    if (entry && !entry.api && !entry.addonKey && !state.charErrors[entry.slug]) syncNow({ names: [entry.name] });
+  });
+  // Boutons de la fiche d'un perso pas encore chargé.
+  $("sheet").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fix], [data-retry], [data-remove]");
+    if (!b) return;
+    if (b.dataset.fix) openAdd({ initial: b.dataset.fix, replace: b.dataset.fix });
+    else if (b.dataset.retry) syncNow({ names: [b.dataset.retry], fresh: true });
+    else if (b.dataset.remove) removeCharacter(b.dataset.remove);
   });
 
   /*
-    Synchro automatique : à l'ouverture, puis chaque fois que l'appli
+    Mise à jour automatique : à l'ouverture, puis chaque fois que l'appli
     revient au premier plan (événement "visibilitychange"), au plus une
     fois toutes les 5 minutes.
   */
@@ -1092,10 +1589,9 @@ function setupSync() {
     if (state.lastSync && Date.now() - state.lastSync < AUTO_SYNC_MIN_INTERVAL) return;
     syncNow({ auto: true });
   };
-  applySetupLinkFromUrl();
+  if (!applySetupLinkFromUrl()) autoSync();
   document.addEventListener("visibilitychange", autoSync);
   window.addEventListener("online", autoSync);
-  autoSync();
 }
 
 /* ======================================================================
@@ -1104,28 +1600,29 @@ function setupSync() {
 
 function setupUi() {
   $("file-input").addEventListener("change", (e) => {
+    $("settings-dialog").close();
     loadFile(e.target.files[0]);
     e.target.value = ""; // permet de recharger le même fichier
   });
 
-  // Glisser-déposer : on empêche le navigateur d'ouvrir le fichier lui-même.
+  /*
+    Glisser-déposer du fichier n'importe où dans la page (ordinateur).
+    On empêche le navigateur d'ouvrir le fichier lui-même.
+  */
   const dz = $("dropzone");
-  ["dragenter", "dragover"].forEach((type) => dz.addEventListener(type, (e) => {
+  ["dragenter", "dragover"].forEach((type) => document.addEventListener(type, (e) => {
     e.preventDefault();
     dz.classList.add("is-over");
   }));
-  ["dragleave", "drop"].forEach((type) => dz.addEventListener(type, () => dz.classList.remove("is-over")));
-  dz.addEventListener("drop", (e) => {
+  ["dragleave", "drop"].forEach((type) => document.addEventListener(type, () => dz.classList.remove("is-over")));
+  document.addEventListener("drop", (e) => {
     e.preventDefault();
-    loadFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files?.[0]) loadFile(e.dataTransfer.files[0]);
   });
-  // Clavier / clic sur la zone = ouvrir le sélecteur de fichier
-  dz.addEventListener("click", (e) => { if (e.target === dz || e.target.closest(".dropzone-title")) $("file-input").click(); });
-  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
 
-  $("demo-btn").addEventListener("click", loadDemo);
-  $("clear-btn").addEventListener("click", clearSaved);
-  $("char-select").addEventListener("change", (e) => { state.selected = e.target.value; save(); render(); });
+  $("demo-btn-2").addEventListener("click", () => { $("settings-dialog").close(); loadDemo(); });
+  setupRevealButtons();
+  setupWelcome();
 
   // Toucher ailleurs que sur le mannequin, ou Échap : on ferme l'infobulle d'équipement.
   document.addEventListener("click", (e) => { if (openDoll && !openDoll.contains(e.target)) openDoll.hideTip(); });

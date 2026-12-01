@@ -22,35 +22,110 @@
     <div class="topbar-actions">
       <!-- Sur téléphone, seules les icônes s'affichent (le texte .btn-label est masqué par le CSS). -->
       <button id="install-btn" class="btn btn-ghost" type="button" title="Installer l'appli" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span class="btn-label">Installer</span></button>
-      <button id="sync-btn" class="btn btn-primary" type="button" title="Synchroniser" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="btn-label">Synchroniser</span></button>
-      <button id="settings-btn" class="btn btn-ghost btn-icon" type="button" aria-label="Réglages de synchro" title="Réglages de synchro"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-      <label class="btn btn-ghost" for="file-input" title="Charger un fichier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="btn-label">Fichier</span></label>
+      <button id="sync-btn" class="btn btn-primary" type="button" title="Mettre à jour les infos" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="btn-label">Mettre à jour</span></button>
+      <button id="settings-btn" class="btn btn-ghost btn-icon" type="button" aria-label="Réglages" title="Réglages"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <!-- Sélecteur de fichier partagé (accueil et réglages) -->
       <input id="file-input" type="file" accept=".lua,.txt,text/plain" hidden>
     </div>
   </header>
 
   <main id="app">
-    <!-- Zone de dépôt : visible tant qu'aucune donnée n'est chargée -->
-    <section id="dropzone" class="dropzone" tabindex="0" aria-label="Déposer le fichier SavedVariables">
-      <p class="dropzone-title">Déposez ici <code>ForeverCompanion.lua</code></p>
-      <p class="muted">ou utilisez le bouton « Charger un fichier ».</p>
-      <p class="muted small">Emplacement : <code>World of Warcraft\&lt;dossier de Forever&gt;\WTF\Account\&lt;COMPTE&gt;\SavedVariables\</code></p>
-      <p class="muted small">Le jeu n'écrit ce fichier qu'à la déconnexion ou après un <code>/reload</code>.</p>
-      <p class="muted small">Ou configurez la synchro automatique avec le bouton ⚙ (voir <code>docs/SYNC.md</code>).</p>
-      <button id="demo-btn" class="btn btn-ghost" type="button">Voir un exemple</button>
+    <!--
+      Accueil guidé : affiché au premier lancement (aucun réglage, aucune
+      donnée). Chaque étape est un <div data-step="...">, une seule visible
+      à la fois (voir showStep dans app.js).
+    -->
+    <section id="welcome" class="welcome" aria-labelledby="welcome-title" hidden>
+      <div data-step="start">
+        <h1 id="welcome-title" class="welcome-title">Bienvenue</h1>
+        <p>Retrouvez vos personnages de WoW Forever sur votre téléphone : équipement, métiers, quêtes, réputations, hauts faits.</p>
+        <p class="muted">Comment voulez-vous commencer ?</p>
+        <div class="choices">
+          <button class="choice" type="button" data-go="link">
+            <strong>On m'a donné un lien ou un QR code</strong>
+            <span>Le plus simple : tout est déjà réglé.</span>
+          </button>
+          <button class="choice" type="button" data-go="relay">
+            <strong>Je règle moi-même</strong>
+            <span>J'ai l'adresse d'un relais (le petit serveur qui interroge Battle.net).</span>
+          </button>
+          <button class="choice" type="button" data-go="file">
+            <strong>J'ai WoW et l'addon sur cet ordinateur</strong>
+            <span>Ouvrir le fichier de l'addon, sans rien configurer.</span>
+          </button>
+        </div>
+        <button id="demo-btn" class="link" type="button">Juste voir un exemple</button>
+      </div>
+
+      <div data-step="link" hidden>
+        <h2>Lien de configuration</h2>
+        <p>Sur un téléphone, le plus simple est de <strong>scanner le QR code avec l'appareil photo</strong> : l'appli s'ouvre déjà réglée.</p>
+        <p>Sinon, collez ici le lien reçu :</p>
+        <label class="field">
+          <span>Lien de configuration</span>
+          <input id="welcome-link" type="url" inputmode="url" placeholder="https://…#fc-setup?…" autocomplete="off" spellcheck="false">
+        </label>
+        <p id="welcome-link-status" class="status" role="status"></p>
+        <div class="step-actions">
+          <button class="btn btn-ghost" type="button" data-go="start">Retour</button>
+          <button id="welcome-link-ok" class="btn btn-primary" type="button">Continuer</button>
+        </div>
+      </div>
+
+      <div data-step="relay" hidden>
+        <p class="step-count muted small">Étape 1 sur 2</p>
+        <h2>Connexion au relais</h2>
+        <label class="field">
+          <span>Adresse du relais</span>
+          <input id="welcome-relay" type="url" inputmode="url" placeholder="forever-relay.votre-nom.workers.dev" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <small class="hint">Notée en créant le Worker Cloudflare (voir le guide docs/SYNC.md), ou donnée par la personne qui gère le relais.</small>
+        </label>
+        <label class="field">
+          <span>Code d'accès <em>(facultatif)</em></span>
+          <span class="secret-row">
+            <input id="welcome-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+            <button class="btn btn-ghost btn-small reveal" type="button" data-reveal="welcome-token">Afficher</button>
+          </span>
+          <small class="hint">C'est le SYNC_TOKEN du relais. Avec lui : sacs, or et n'importe quel personnage. Sans lui : seulement les infos Battle.net des persos autorisés par le relais.</small>
+        </label>
+        <ul id="welcome-relay-status" class="checks" role="status"></ul>
+        <div class="step-actions">
+          <button class="btn btn-ghost" type="button" data-go="start">Retour</button>
+          <button id="welcome-relay-ok" class="btn btn-primary" type="button">Vérifier et continuer</button>
+        </div>
+      </div>
+
+      <div data-step="chars" hidden>
+        <p class="step-count muted small">Étape 2 sur 2</p>
+        <h2>Vos personnages</h2>
+        <p class="muted small">Ajoutez un ou plusieurs personnages. Vous pourrez en ajouter d'autres plus tard avec le bouton « + » au-dessus de la fiche.</p>
+        <ul id="welcome-chars" class="char-list"></ul>
+        <div id="welcome-picker"></div>
+        <div class="step-actions">
+          <button class="btn btn-ghost" type="button" data-go="relay">Retour</button>
+          <button id="welcome-done" class="btn btn-primary" type="button" disabled>Terminer</button>
+        </div>
+      </div>
+
+      <div data-step="file" hidden>
+        <h2>Fichier de l'addon</h2>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choisir le fichier ForeverCompanion.lua">
+          <p class="dropzone-title">Touchez ici ou déposez <code>ForeverCompanion.lua</code></p>
+        </div>
+        <p class="muted small">Il se trouve dans <code>World of Warcraft\&lt;dossier de Forever&gt;\WTF\Account\&lt;COMPTE&gt;\SavedVariables\</code>.</p>
+        <p class="muted small">Le jeu n'écrit ce fichier qu'à la déconnexion ou après un <code>/reload</code>. Pour l'avoir aussi sur le téléphone sans recopier le fichier, il faut le relais et le script PC (guide <code>docs/SYNC.md</code>).</p>
+        <div class="step-actions">
+          <button class="btn btn-ghost" type="button" data-go="start">Retour</button>
+        </div>
+      </div>
     </section>
 
     <p id="message" class="message" role="status" hidden></p>
 
     <div id="content" hidden>
-      <div class="toolbar">
-        <label class="char-picker" id="char-picker" hidden>
-          <span class="muted small">Personnage</span>
-          <select id="char-select"></select>
-        </label>
-        <p id="meta" class="muted small"></p>
-        <p id="sync-status" class="muted small"></p>
-      </div>
+      <!-- Barre des personnages : un bouton par perso, et « + » pour en ajouter un -->
+      <nav id="roster" class="roster" aria-label="Personnages"></nav>
+      <p id="meta" class="meta muted small"></p>
 
       <div class="tabs-bar"><!-- bande collante opaque ; les onglets défilent dedans -->
       <nav class="tabs" aria-label="Sections">
@@ -77,45 +152,87 @@
         <section id="achievements" class="card"><h2>Hauts faits</h2><div class="card-body"></div></section>
       </div>
 
-      <p class="footer muted small">
-        <span id="privacy-note">Données lues localement dans votre navigateur, rien n'est envoyé sur Internet.</span>
-        <button id="clear-btn" class="link" type="button">Effacer les données mémorisées</button>
-      </p>
+      <p class="footer muted small"><span id="privacy-note"></span></p>
     </div>
   </main>
 
-  <!-- Réglages de synchro. Rien n'est envoyé ailleurs qu'à votre relais. -->
-  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+  <!-- Réglages. Rien n'est envoyé ailleurs qu'à votre relais. -->
+  <dialog id="settings-dialog" class="dialog dialog-tall" aria-labelledby="settings-title">
     <form id="settings-form" method="dialog">
-      <h2 id="settings-title">Synchronisation</h2>
-      <label class="field">
-        <span>Adresse du relais</span>
-        <input name="relayUrl" type="url" placeholder="https://forever-relay.votre-compte.workers.dev" autocomplete="off" spellcheck="false">
-      </label>
-      <label class="field">
-        <span>Personnage (nom complet, comme en jeu)</span>
-        <input name="character" type="text" placeholder="Brêle Étendard" autocomplete="off">
-      </label>
-      <label class="field">
-        <span>Jeton de synchro (facultatif si le relais autorise la lecture seule)</span>
-        <input name="token" type="password" autocomplete="off" spellcheck="false">
-      </label>
-      <label class="field-inline">
-        <input name="auto" type="checkbox"> Synchroniser à l'ouverture de l'appli
-      </label>
-      <label class="field">
-        <span>Ou collez un lien de configuration</span>
-        <input name="setupLink" type="url" placeholder="https://…#fc-setup?…" autocomplete="off" spellcheck="false">
-      </label>
-      <p class="muted small">Le jeton reste dans ce navigateur. Le secret Battle.net, lui, n'est jamais demandé ici : il reste sur Cloudflare. Guide : <code>docs/SYNC.md</code>.</p>
-      <p id="settings-test" class="muted small" role="status"></p>
-      <div class="dialog-actions">
-        <button id="share-btn" class="btn btn-ghost" type="button" hidden>Configurer un autre appareil</button>
-        <button id="settings-test-btn" class="btn btn-ghost" type="button">Tester</button>
+      <h2 id="settings-title">Réglages</h2>
+
+      <section class="settings-section">
+        <h3>Mes personnages</h3>
+        <ul id="settings-chars" class="char-list"></ul>
+        <div id="settings-picker"></div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Connexion au relais</h3>
+        <p class="muted small">Le relais est un petit serveur Cloudflare qui interroge Battle.net pour vous. Le secret Battle.net y reste : il n'est jamais demandé ici.</p>
+        <label class="field">
+          <span>Adresse du relais</span>
+          <input name="relayUrl" type="url" inputmode="url" placeholder="forever-relay.votre-nom.workers.dev" autocomplete="off" spellcheck="false" autocapitalize="off">
+        </label>
+        <label class="field">
+          <span>Code d'accès <em>(facultatif)</em></span>
+          <span class="secret-row">
+            <input name="token" id="settings-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+            <button class="btn btn-ghost btn-small reveal" type="button" data-reveal="settings-token">Afficher</button>
+          </span>
+          <small class="hint">Le SYNC_TOKEN du relais. Avec lui : sacs, or et n'importe quel perso. Sans lui : infos Battle.net des persos autorisés seulement. Il reste sur cet appareil.</small>
+        </label>
+        <ul id="settings-test" class="checks" role="status"></ul>
+        <button id="settings-test-btn" class="btn btn-ghost" type="button">Vérifier la connexion</button>
+        <details class="paste-link">
+          <summary>J'ai un lien de configuration</summary>
+          <label class="field">
+            <span>Collez-le ici : les champs se remplissent tout seuls</span>
+            <input name="setupLink" type="url" placeholder="https://…#fc-setup?…" autocomplete="off" spellcheck="false">
+          </label>
+        </details>
+      </section>
+
+      <section class="settings-section">
+        <h3>Options</h3>
+        <label class="field-inline">
+          <input name="auto" type="checkbox"> Mettre à jour automatiquement à l'ouverture de l'appli
+        </label>
+        <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
+      </section>
+
+      <section class="settings-section">
+        <h3>Fichier de l'addon</h3>
+        <p class="muted small">Uniquement sur un ordinateur où WoW et l'addon sont installés. Inutile si le script PC envoie déjà le fichier au relais.</p>
+        <div class="row-actions">
+          <label class="btn btn-ghost" for="file-input">Ouvrir ForeverCompanion.lua</label>
+          <button id="demo-btn-2" class="btn btn-ghost" type="button">Voir un exemple</button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Données de cet appareil</h3>
+        <div class="row-actions">
+          <button id="clear-btn" class="btn btn-ghost" type="button">Effacer les infos mémorisées</button>
+          <button id="reset-btn" class="btn btn-ghost btn-danger" type="button">Tout réinitialiser</button>
+        </div>
+        <p class="muted small">« Tout réinitialiser » efface aussi les réglages et relance l'accueil.</p>
+      </section>
+
+      <div class="dialog-actions sticky-actions">
         <button id="settings-cancel" class="btn btn-ghost" type="button">Annuler</button>
         <button class="btn btn-primary" type="submit">Enregistrer</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Ajout rapide d'un personnage (bouton « + » de la barre des persos) -->
+  <dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
+    <h2 id="add-title">Ajouter un personnage</h2>
+    <div id="add-picker"></div>
+    <div class="dialog-actions">
+      <button id="add-close" class="btn btn-ghost" type="button">Fermer</button>
+    </div>
   </dialog>
 
   <!-- QR code pour configurer un téléphone sans rien taper -->
@@ -123,8 +240,11 @@
     <h2 id="share-title">Configurer un autre appareil</h2>
     <p class="small">Scannez ce code avec l'appareil photo du téléphone, puis acceptez la configuration.</p>
     <div id="share-qr" class="qr-box"></div>
-    <p id="share-local" class="message error small" hidden>Cette page est ouverte en local : le lien pointe vers ce PC. Ouvrez plutôt la PWA publiée (GitHub Pages) pour générer le code.</p>
-    <p id="share-token-note" class="muted small">Ce code contient votre jeton de synchro : ne le montrez ni ne l'envoyez à personne d'autre.</p>
+    <p id="share-local" class="message error small" hidden>Cette page est ouverte en local : le lien pointe vers ce PC. Ouvrez plutôt l'appli publiée (GitHub Pages) pour générer le code.</p>
+    <label id="share-token-row" class="field-inline">
+      <input id="share-with-token" type="checkbox" checked> Inclure le code d'accès
+    </label>
+    <p id="share-token-note" class="muted small"></p>
     <label class="field">
       <span>Ou envoyez-vous ce lien</span>
       <input id="share-link" type="text" readonly>

@@ -15,6 +15,8 @@
     GET  /api/character/<nom>         données Battle.net simplifiées (cache 10 min)
          ?fresh=1   ignore le cache   ?raw=1   renvoie les réponses brutes (débogage)
     GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours)
+    GET  /api/characters              noms de personnages connus, pour aider la saisie dans la PWA
+                                      (sans jeton : seulement ALLOWED_CHARACTERS)
     GET  /api/addon                   dernier ForeverCompanion.lua reçu (texte)
     PUT  /api/addon                   envoie un nouveau ForeverCompanion.lua (script PC)
 
@@ -58,6 +60,8 @@ const MAX_ADDON_BYTES = 5 * 1024 * 1024; // 5 Mo maximum pour ForeverCompanion.l
 const ADDON_KEY = "addon:savedvariables";
 const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ainsi dire jamais
 const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
+const KNOWN_KEY = "known:characters";    // noms des personnages déjà trouvés sur Battle.net
+const MAX_KNOWN = 50;
 
 // Sous-ressources demandées à l'API pour un personnage.
 // "" = la fiche principale (/profile/wow/character/<slug>).
@@ -505,7 +509,7 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   */
   const allowedChars = list(env.ALLOWED_CHARACTERS).map(characterSlug);
   if (!authenticated && !allowedChars.includes(slug)) {
-    throw new HttpError(403, `Personnage « ${slug} » non autorisé (variable ALLOWED_CHARACTERS).`);
+    throw new HttpError(403, `« ${name.trim()} » ne fait pas partie des personnages consultables sans code d'accès (variable ALLOWED_CHARACTERS).`);
   }
 
   const url = new URL(request.url);
@@ -534,7 +538,10 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   const body = JSON.stringify(character);
   if (env.ADDON_KV) {
     // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
-    const write = env.ADDON_KV.put(cacheKey, body, { expirationTtl: CACHE_TTL_SECONDS });
+    const write = Promise.all([
+      env.ADDON_KV.put(cacheKey, body, { expirationTtl: CACHE_TTL_SECONDS }),
+      rememberKnown(env, character.identity?.name),
+    ]);
     if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
   }
   return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "MISS", "Cache-Control": "no-store" } });
@@ -552,6 +559,73 @@ async function handleIcons(request, env) {
   if (ids.length > MAX_ICON_IDS) throw new HttpError(400, `${MAX_ICON_IDS} objets maximum par appel.`);
   const token = await getAccessToken(env);
   return json({ icons: await fetchItemIcons(env, token, ids) });
+}
+
+/*
+  Mémorise le nom exact (avec ses accents, tel que Battle.net l'écrit)
+  d'un personnage trouvé, pour le proposer ensuite dans la PWA. On
+  n'écrit dans KV que si le nom est nouveau (les écritures KV sont
+  limitées à 1000 par jour sur l'offre gratuite).
+*/
+async function rememberKnown(env, name) {
+  if (!env.ADDON_KV || !name) return;
+  const known = await readKnown(env);
+  if (known.some((n) => characterSlug(n) === characterSlug(name))) return;
+  await env.ADDON_KV.put(KNOWN_KEY, JSON.stringify([name, ...known].slice(0, MAX_KNOWN)));
+}
+
+async function readKnown(env) {
+  try {
+    const list = JSON.parse((await env.ADDON_KV?.get(KNOWN_KEY)) ?? "[]");
+    return Array.isArray(list) ? list.filter((n) => typeof n === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/*
+  Noms des personnages du fichier de l'addon. Dans ForeverCompanion.lua,
+  ils sont les clés de la table "characters", sous la forme
+  ["Nom-Royaume"] = {, indentées de deux tabulations :
+    ForeverCompanionDB = {
+    	["characters"] = {
+    		["Brêle Étendard-Forever"] = {
+  On lit ces lignes avec une expression régulière (plus léger que
+  d'analyser tout le fichier Lua).
+*/
+function addonCharacterNames(text) {
+  const start = text.search(/^\t\["characters"\] = \{\s*$/m);
+  if (start < 0) return [];
+  const block = text.slice(start);
+  const end = block.search(/^\t\},?\s*$/m);
+  const names = [];
+  for (const m of (end > 0 ? block.slice(0, end) : block).matchAll(/^\t\t\["([^"\\]+)"\] = \{\s*$/gm)) {
+    names.push(m[1].replace(/-[^-]*$/, "")); // retire "-Royaume"
+  }
+  return names;
+}
+
+/*
+  Noms connus du relais, pour aider la saisie dans la PWA (accents !).
+  Sans jeton : seulement les noms de ALLOWED_CHARACTERS (déjà publics).
+  Avec jeton : ceux-là, plus ceux du fichier de l'addon et ceux déjà trouvés.
+*/
+async function handleCharacters(env, authenticated) {
+  const out = [];
+  const seen = new Set();
+  const add = (name, source) => {
+    const slug = characterSlug(name);
+    if (!slug || seen.has(slug)) return;
+    seen.add(slug);
+    out.push({ name: name.trim(), source });
+  };
+  if (authenticated) {
+    for (const n of await readKnown(env)) add(n, "battlenet");
+    const addon = env.ADDON_KV ? await env.ADDON_KV.get(ADDON_KEY) : null;
+    if (addon) for (const n of addonCharacterNames(addon)) add(n, "addon");
+  }
+  for (const n of list(env.ALLOWED_CHARACTERS)) add(n, "allowed");
+  return json({ characters: out });
 }
 
 async function handleAddonGet(env) {
@@ -627,6 +701,7 @@ async function route(request, env, ctx) {
   if (path === "/api/health" && request.method === "GET") return handleHealth(env, authenticated);
   if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
   if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
+  if (path === "/api/characters" && request.method === "GET") return handleCharacters(env, authenticated);
   requireToken(); // tout le reste exige le jeton
   if (path === "/api/addon" && request.method === "GET") return handleAddonGet(env);
   if (path === "/api/addon" && request.method === "PUT") return handleAddonPut(request, env);

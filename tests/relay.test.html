@@ -358,6 +358,27 @@
       assertEqual((await call("/api/nimporte", makeEnv(), { headers: AUTH })).status, 404);
     });
 
+    test("noms connus : ALLOWED_CHARACTERS sans jeton, plus addon et persos trouvés avec jeton", async () => {
+      mockBattleNet();
+      const env = makeEnv({ PUBLIC_READ: "true", ALLOWED_CHARACTERS: "Zoé" });
+      // Un perso trouvé sur Battle.net est mémorisé avec son nom exact.
+      await call("/api/character/brêle-étendard", env, { headers: AUTH });
+      const addon = 'ForeverCompanionDB = {\n\t["characters"] = {\n\t\t["Grokzug-Forever"] = {\n\t\t\t["bags"] = {\n\t\t\t},\n\t\t},\n\t},\n\t["settings"] = {\n\t\t["Pas-Un-Perso"] = {\n\t\t},\n\t},\n}\n';
+      assertEqual((await call("/api/addon", env, { method: "PUT", body: addon, headers: AUTH })).status, 200);
+      const pub = await (await call("/api/characters", env)).json();
+      assertEqual(pub.characters.map((c) => c.name), ["Zoé"]);
+      const full = await (await call("/api/characters", env, { headers: AUTH })).json();
+      assertEqual(full.characters.map((c) => c.name), ["Brêle Étendard", "Grokzug", "Zoé"]);
+      // Déjà connu : pas de nouvelle écriture.
+      const before = env.ADDON_KV.store.get("known:characters").value;
+      await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
+      assertEqual(env.ADDON_KV.store.get("known:characters").value, before);
+    });
+
+    test("noms connus : refusé sans jeton si la lecture publique est inactive", async () => {
+      assertEqual((await call("/api/characters", makeEnv())).status, 401);
+    });
+
     runTests();
   </script>
 </body>
