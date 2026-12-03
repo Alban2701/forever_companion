@@ -33,14 +33,10 @@ jobs:
             file: ForeverCompanion-Windows.exe
           - os: ubuntu-22.04 # ancienne glibc : le programme marche aussi sur les distributions plus anciennes
             file: ForeverCompanion-Linux.tar.gz
-          - os: macos-latest
-            file: ForeverCompanion-macOS.zip
-            # Les machines macOS de GitHub sont parfois toutes occupées : la
-            # tâche peut attendre en file un quart d'heure ou plus avant de
-            # démarrer. Pour ne pas bloquer le site, la publication (deploy)
-            # n'attend pas cette tâche-là (voir plus bas).
     runs-on: ${{ matrix.os }}
-    steps:
+    # « &construire » donne un nom à cette liste d'étapes, pour la réutiliser
+    # telle quelle dans la tâche macOS plus bas (ancre YAML) sans la recopier.
+    steps: &construire
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -71,6 +67,18 @@ jobs:
           path: out/${{ matrix.file }}
           if-no-files-found: error
 
+  # macOS à part : les machines macOS de GitHub sont parfois toutes occupées
+  # et la tâche peut attendre en file un quart d'heure ou plus avant de
+  # démarrer. La publication du site (deploy) ne l'attend donc pas.
+  installer-macos:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            file: ForeverCompanion-macOS.zip
+    runs-on: ${{ matrix.os }}
+    steps: *construire
+
   # L'appli est publiée même si un installateur n'a pas pu être construit :
   # sinon une panne sur un seul système bloquerait toute mise à jour du site.
   # Le lien de l'installateur manquant reste alors cassé jusqu'à la correction.
@@ -90,6 +98,18 @@ jobs:
           pattern: installer-*
           merge-multiple: true
           path: pwa/telecharger
+      # Installateur macOS pas encore prêt (machine en file d'attente) : on
+      # reprend celui déjà en ligne. Le prochain run publiera le nouveau.
+      - name: Installateur macOS (repli)
+        run: |
+          f=pwa/telecharger/ForeverCompanion-macOS.zip
+          if [ ! -f "$f" ]; then
+            if curl -fsSL -o "$f" "https://alban2701.github.io/forever_companion/telecharger/ForeverCompanion-macOS.zip"; then
+              echo "Installateur macOS : version déjà en ligne reprise."
+            else
+              rm -f "$f"; echo "::warning::Pas d'installateur macOS cette fois."
+            fi
+          fi
       - run: ls -la pwa/telecharger
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
