@@ -352,33 +352,47 @@ function render() {
   $("demo-remove-2").hidden = !state.demo;
   $("demo-btn-2").hidden = state.demo;
   showAddonParts(Boolean(entry?.addonKey));
+  // Sur ordinateur, les persos et les onglets vivent dans la barre du haut (voir placeTopNav) :
+  // <body> doit savoir si la zone de contenu est affichée.
+  document.body.classList.toggle("has-content", !$("content").hidden);
   if ($("content").hidden) return;
   if (!entry) {
-    $("content").dataset.view = "empty";
+    setView("empty");
     $("meta").textContent = "Aucun personnage pour l'instant : touchez « + Ajouter » pour en suivre un.";
     return;
   }
   if (!entry.addonKey && !entry.api) {
-    $("content").dataset.view = "pending";
+    setView("pending");
     if (entry.visit) renderVisitPending(entry); else renderPending(entry);
     return;
   }
-  $("content").dataset.view = "full";
+  setView("full");
 
   const { character: c, sources } = currentCharacter(entry);
   currentSources = sources;
+  /*
+    Fraîcheur des infos : UNE ligne courte pour tout le perso, avec une
+    pastille de couleur par source (bleu = Battle.net, vert = addon). Le
+    détail (date exacte, fichier) est dans l'infobulle native (title).
+    Les cartes ne répètent la source que si le perso mélange les deux.
+  */
   const parts = [];
-  if (entry.api) parts.push(`Battle.net : état à la dernière déconnexion, ${Sync.timeAgo(entry.api.lastLogin ?? entry.api.fetchedAt)}`);
+  if (entry.api) {
+    parts.push(el("span", { class: "source battlenet", title: "Battle.net : état à la dernière déconnexion",
+      text: `Battle.net, ${Sync.timeAgo(entry.api.lastLogin ?? entry.api.fetchedAt)}` }));
+  }
   if (entry.addonKey) {
-    parts.push(`Addon : export du ${formatDate(state.db.characters[entry.addonKey])}`
-      + (state.addonUploadedAt ? " (envoyé par le PC)" : state.fileName ? ` (${state.fileName})` : ""));
+    const a = state.db.characters[entry.addonKey];
+    const how = state.addonUploadedAt ? "envoyé par le PC" : state.fileName ?? "";
+    parts.push(el("span", { class: "source addon", title: `Addon : export du ${formatDate(a)}${how ? ` (${how})` : ""}`,
+      text: `Addon, ${typeof a?.exportedAt === "number" ? Sync.timeAgo(a.exportedAt) : formatDate(a)}` }));
   }
   // Code de jumelage sans données pour ce perso : on dit où on en est, au lieu de ne rien afficher.
   if (!entry.addonKey && state.addonStatus && state.addonStatus.kind !== "ok") {
-    parts.push(state.addonStatus.kind === "waiting" ? "Addon : en attente du PC" : "Addon : problème (voir Réglages, Addon WoW)");
+    parts.push(el("span", { text: state.addonStatus.kind === "waiting" ? "Addon : en attente du PC" : "Addon : problème (voir Réglages, Addon WoW)" }));
   }
-  if (state.lastSync) parts.push(`vérifié ${Sync.timeAgo(state.lastSync / 1000)}`);
-  $("meta").textContent = parts.join(" · ");
+  if (state.lastSync) parts.push(el("span", { text: `vérifié ${Sync.timeAgo(state.lastSync / 1000)}` }));
+  $("meta").replaceChildren(...parts.flatMap((p, i) => i ? [" · ", p] : [p]));
 
   renderSheet(c);
   renderInventory(c);
@@ -388,6 +402,34 @@ function render() {
   renderAchievements(c);
   renderGuild(entry, c);
   renderGuides(c);
+}
+
+// Vue de la zone de contenu ("empty", "pending", "full"), recopiée sur <body>
+// pour la barre du haut (sur ordinateur, les onglets y sont, hors de #content).
+function setView(view) {
+  $("content").dataset.view = view;
+  document.body.dataset.view = view;
+}
+
+/*
+  Ordinateur (écran d'au moins 1000 px) : la barre des persos et les
+  onglets montent dans la barre du haut, sur une seule ligne. On gagne
+  toute la hauteur qu'ils prenaient sous la barre. Sur un écran plus
+  étroit, ils retournent à leur place d'origine dans #content.
+  Déplacer un élément du DOM (append / before) garde ses écouteurs
+  d'événements : les clics sur les puces et les onglets marchent toujours.
+*/
+const WIDE = window.matchMedia("(min-width: 1000px)");
+function placeTopNav() {
+  const nav = $("topnav");
+  const roster = $("roster"), tabs = document.querySelector(".tabs-bar");
+  if (WIDE.matches) {
+    nav.append(roster, tabs);
+  } else {
+    $("visit-bar").before(roster);
+    document.querySelector(".swipe-hint").before(tabs);
+  }
+  document.body.classList.toggle("topnav-on", WIDE.matches);
 }
 
 /*
@@ -465,12 +507,18 @@ function fill(sectionId, ...nodes) {
   $(sectionId).querySelector(".card-body").replaceChildren(...nodes.flat().filter((n) => n != null && n !== false));
 }
 
-// Petite ligne "Source : addon, il y a 2 h" en haut d'une section.
+/*
+  Petite pastille "● addon" en haut d'une section. La ligne du haut (meta)
+  donne déjà la fraîcheur : on ne répète la source dans une carte que si
+  le perso a des infos des DEUX sources (sinon c'est forcément la même).
+*/
 function sourceLine(key) {
   const s = currentSources[key];
   if (!s?.at) return null;
+  const froms = new Set(Object.values(currentSources).map((x) => x?.from).filter(Boolean));
+  if (froms.size < 2) return null;
   const label = s.from === "battlenet" ? "Battle.net" : "addon";
-  return el("p", { class: `source ${s.from}`, text: `Source : ${label}, ${Sync.timeAgo(s.at)}` });
+  return el("p", { class: `source ${s.from}`, text: label });
 }
 
 function renderSheet(c) {
@@ -544,8 +592,14 @@ function renderSheet(c) {
   */
   fill("sheet",
     sourceLine("identity"),
+    /*
+      Le nom n'est pas répété ici : il est déjà dans la puce du perso (ou
+      dans le bandeau de consultation d'un membre de guilde). On garde ce
+      que la puce ne dit pas : titre, race, royaume. Le nom reste lu par
+      les lecteurs d'écran (classe sr-only).
+    */
     el("div", { class: "hero" }, avatar, el("div", {},
-      el("p", { class: "hero-name", text: id.name ?? "Personnage" }),
+      el("p", { class: "hero-name sr-only", text: id.name ?? "Personnage" }),
       id.title ? el("p", { class: "hero-title", text: id.title }) : null,
       el("p", { class: "hero-sub", text: `Niveau ${id.level ?? "?"} · ${id.race ?? "?"} · ${id.class ?? "?"}${id.realm ? ` · ${id.realm}` : ""}` }))),
     el("div", { class: "sheet-layout" },
@@ -2236,7 +2290,9 @@ function setupUi() {
 
   // Infobulles des objets et des talents (voir setupTips).
   setupTips();
-  // Onglets en pages et glissement du doigt, sur téléphone (voir setupSwipeTabs).
+  // Persos et onglets dans la barre du haut sur ordinateur, puis onglets en pages (une carte à la fois).
+  placeTopNav();
+  WIDE.addEventListener("change", () => { placeTopNav(); showTab(currentTab); });
   setupSwipeTabs();
   // Onglet Guilde et consultation des membres (voir guild.js).
   setupGuild();

@@ -26,6 +26,10 @@
   --q4: #b65cff;
   --q5: #ff8000;
 
+  /* Polices : titres en serif (ambiance), données en sans-serif (lisibles en petit) */
+  --font-title: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --font-text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
   color-scheme: dark;
 }
 
@@ -41,7 +45,7 @@ body {
     radial-gradient(ellipse at top, rgba(167, 120, 45, 0.12), transparent 60%),
     var(--bg);
   color: var(--text);
-  font: 15px/1.5 Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font: 15px/1.5 var(--font-text);
   min-height: 100vh;
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -696,7 +700,7 @@ a.btn { text-decoration: none; text-align: center; }
 /* Au doigt, on glisse : les flèches sont inutiles et prendraient de la place */
 @media (pointer: coarse) and (max-width: 719px) { .tab-arrow { display: none; } }
 /* Onglet actif : doré, plus discret que le bouton plein */
-#content.paged .tabs a.is-active { background: rgba(226, 191, 107, 0.14); border-color: var(--gold); color: var(--gold); }
+.tabs a.is-active { background: rgba(226, 191, 107, 0.14); border-color: var(--gold); color: var(--gold); }
 .tabs a { border-color: transparent; color: var(--muted); }
 .tabs a:hover { color: var(--text); }
 
@@ -714,3 +718,62 @@ a.btn { text-decoration: none; text-align: center; }
 }
 /* Cartes moins encadrées : fond plat, bord plus léger */
 .card { background: var(--bg-elev); border-color: rgba(58, 47, 32, 0.6); }
+
+/* ----------------------------------------------------------------------
+   Polices : la serif reste pour les titres et les noms, le reste (listes,
+   chiffres, boutons) est en sans-serif, plus net sur un petit écran.
+   ---------------------------------------------------------------------- */
+h1, h2, h3, .brand, .welcome-title, .hero-title, .chip-name, .guild-name,
+.quest-title, .tabs a, summary, .choice strong { font-family: var(--font-title); }
+.qty, .stats dd, .list .value, .money { font-variant-numeric: tabular-nums; }
+
+/* Texte lu par les lecteurs d'écran seulement */
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; margin: 0; padding: 0; border: 0;
+}
+/* Sans le nom, la ligne « Niveau · race · classe · royaume » ouvre la fiche */
+.hero { margin-bottom: 12px; }
+.hero .hero-sub { margin: 0; }
+
+/* Ligne de fraîcheur unique sous les persos */
+.meta .source { margin: 0; font-size: inherit; }
+.meta .source::before { margin-right: 1px; }
+.meta [title] { cursor: help; }
+/* Pastille de source dans une carte (perso aux deux sources seulement) */
+.card-body > .source:first-child { margin: 0 0 8px; }
+
+/* ----------------------------------------------------------------------
+   Ordinateur : persos et onglets dans la barre du haut (placeTopNav)
+   ---------------------------------------------------------------------- */
+.topnav { display: none; }
+body.topnav-on .topnav {
+  display: flex; align-items: center; gap: 12px;
+  flex: 1; min-width: 0;
+}
+/* Pas de persos ni d'onglets tant que l'accueil est affiché */
+body.topnav-on:not(.has-content) .topnav { display: none; }
+body.topnav-on .brand span { display: none; }
+body.topnav-on .topnav .roster {
+  margin: 0; padding: 0; flex: 0 1 auto; max-width: 40%;
+}
+body.topnav-on .topnav .chip { min-height: 40px; padding-top: 3px; padding-bottom: 3px; }
+body.topnav-on .topnav .chip-avatar, body.topnav-on .topnav .chip-plus { width: 28px; height: 28px; }
+body.topnav-on .topnav .tabs-bar {
+  position: static; margin: 0; flex: 1 1 auto; min-width: 0; background: transparent;
+}
+body.topnav-on .topnav .tabs { padding: 4px 0; }
+/* Séparateur discret entre persos et onglets */
+body.topnav-on .topnav .tabs-bar { border-left: 1px solid var(--border); padding-left: 12px; }
+/* Sans perso chargé, pas d'onglets (même règle que dans #content) */
+body.topnav-on[data-view="empty"] .topnav .tabs-bar,
+body.topnav-on[data-view="pending"] .topnav .tabs-bar { display: none; }
+body.topnav-on main { padding-top: 12px; }
+body.topnav-on .meta { margin-bottom: 8px; }
+body.topnav-on { scroll-padding-top: 70px; }
+/* Dans la barre du haut, « + Ajouter » se réduit au « + » (le texte reste dans aria-label) */
+body.topnav-on .topnav .chip-add { padding: 3px 6px; }
+body.topnav-on .topnav .chip-add .chip-name { display: none; }
+/* Les persos gardent leur largeur ; ce sont les onglets qui défilent s'il manque de la place */
+body.topnav-on .topnav .roster { flex: 0 0 auto; max-width: 45%; }
+body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
