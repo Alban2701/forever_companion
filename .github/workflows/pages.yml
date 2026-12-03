@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - run: mkdir -p pwa/telecharger
@@ -91,5 +91,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: pwa
+      # Il arrive que GitHub ne « voie » pas encore le paquet tout juste
+      # envoyé (erreur « No artifacts named github-pages were found ») alors
+      # qu'il existe bien. On attend un peu et on réessaie une fois, au lieu
+      # de faire échouer toute la publication pour un simple contretemps.
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
