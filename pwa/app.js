@@ -2211,11 +2211,22 @@ function applySetupLinkFromUrl() {
   const host = new URL(setup.relayUrl).host;
   const who = setup.characters.length ? ` pour ${setup.characters.join(", ")}` : "";
   const pair = setup.pairCode ? `, relié à l'addon (code ${setup.pairCode})` : "";
-  if (!window.confirm(`Régler l'appli avec le relais ${host}${who}${pair} ?`)) return false;
-  // Les persos déjà suivis sur cet appareil sont gardés.
   const current = Sync.loadSettings();
+  /*
+    Autre relais que celui déjà réglé : on n'y envoie PAS le jeton ni le
+    code de jumelage déjà enregistrés sur cet appareil. Sinon, un lien
+    piégé (#fc-setup?relay=https://pirate...) accepté par inadvertance
+    ferait partir ce code vers le relais pirate, qui pourrait ensuite lire
+    vos sacs sur le vrai relais.
+  */
+  const sameRelay = setup.relayUrl === current.relayUrl;
+  const warn = sameRelay || !current.relayUrl ? "" : `\n\nAttention : c'est un AUTRE relais que celui utilisé jusqu'ici (${new URL(current.relayUrl).host}). N'acceptez que si ce lien vient de vous.`;
+  if (!window.confirm(`Régler l'appli avec le relais ${host}${who}${pair} ?${warn}`)) return false;
+  // Les persos déjà suivis sur cet appareil sont gardés.
   applySettings({
-    ...current, relayUrl: setup.relayUrl, token: setup.token || current.token, pairCode: setup.pairCode || current.pairCode,
+    ...current, relayUrl: setup.relayUrl,
+    token: setup.token || (sameRelay ? current.token : ""),
+    pairCode: setup.pairCode || (sameRelay ? current.pairCode : ""),
     characters: [...current.characters, ...setup.characters], auto: true,
   });
   showMessage("Appli configurée sur cet appareil.");

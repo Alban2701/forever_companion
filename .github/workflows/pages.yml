@@ -35,6 +35,10 @@ jobs:
             file: ForeverCompanion-Linux.tar.gz
           - os: macos-latest
             file: ForeverCompanion-macOS.zip
+            # Les machines macOS de GitHub sont parfois toutes occupées : la
+            # tâche peut attendre en file un quart d'heure ou plus avant de
+            # démarrer. Pour ne pas bloquer le site, la publication (deploy)
+            # n'attend pas cette tâche-là (voir plus bas).
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

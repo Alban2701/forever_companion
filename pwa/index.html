@@ -3,6 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!--
+    CSP ("Content Security Policy") : liste de ce que la page a le droit de
+    charger. Même si une donnée piégée réussissait un jour à glisser du HTML
+    dans la page, le navigateur refuserait d'exécuter tout script qui ne
+    vient pas de l'appli elle-même (pas de script écrit dans la page, pas
+    de script d'un autre site).
+    - connect-src https: : le relais est réglable (autre adresse possible) ;
+      http://localhost et 127.0.0.1 servent aux essais en local.
+    - img-src https: : portraits et icônes Blizzard.
+    - style-src 'unsafe-inline' : l'appli pose quelques styles directement
+      sur les éléments (largeur des barres, couleur des classes) ; un style
+      ne peut pas exécuter de code.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Forever Companion</title>
   <meta name="description" content="Compagnon hors ligne pour vos personnages de WoW Forever.">
   <!-- Couleur de la barre du navigateur sur téléphone, selon le thème -->
@@ -14,16 +28,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css">
-  <!--
-    Thème choisi dans les réglages (sombre / clair), posé AVANT l'affichage
-    pour éviter un éclair de l'autre thème. Sans choix : celui du système.
-  -->
-  <script>
-    try {
-      var t = localStorage.getItem("foreverCompanion:theme");
-      if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
-    } catch (e) { /* navigation privée : thème du système */ }
-  </script>
+  <script src="theme-init.js"></script>
 </head>
 <body>
   <header class="topbar">

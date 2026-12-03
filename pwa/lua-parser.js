@@ -289,7 +289,13 @@
     }
     const obj = {};
     for (const [k, v] of entries) {
-      if (v !== null) obj[String(k)] = v; // nil = champ absent en Lua
+      if (v === null) continue; // nil = champ absent en Lua
+      /*
+        defineProperty plutôt que obj[k] = v : avec une clé "__proto__",
+        l'affectation simple changerait le prototype de l'objet au lieu de
+        créer un champ. Ici, c'est toujours un champ ordinaire.
+      */
+      Object.defineProperty(obj, String(k), { value: v, enumerable: true, writable: true, configurable: true });
     }
     return obj;
   }

@@ -52,6 +52,8 @@
                 RATE_LIMIT_PER_MINUTE (facultatif) requêtes par minute et par IP sans jeton, 60 par défaut
                 BNET_LIMIT_PER_10_MIN (facultatif) appels réels à Battle.net (hors cache) par IP
                                     et par tranche de 10 min, sans jeton, 20 par défaut
+                PAIR_PUT_PER_10_MIN / PAIR_PUT_PER_DAY (facultatif) envois de fichier jumelé
+                                    par IP : 30 par 10 min et 300 par jour par défaut
                 BNET_REGION         (facultatif) "eu" par défaut
                 BNET_NAMESPACE      (facultatif) "profile-forever-eu" par défaut
                 BNET_LOCALE         (facultatif) "fr_FR" par défaut
@@ -81,7 +83,7 @@ const DEFAULTS = {
 };
 
 const CACHE_TTL_SECONDS = 600;        // 10 minutes de cache pour l'API
-const MAX_ADDON_BYTES = 5 * 1024 * 1024; // 5 Mo maximum pour ForeverCompanion.lua
+const MAX_ADDON_BYTES = 2 * 1024 * 1024; // 2 Mo maximum pour ForeverCompanion.lua (un vrai fichier fait quelques centaines de Ko)
 const ADDON_KEY = "addon:savedvariables";
 const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ainsi dire jamais
 const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
@@ -90,6 +92,8 @@ const MAX_KNOWN = 3000; // noms proposés par l'autocomplétion de la PWA
 const PUBLIC_FRESH_MIN_AGE = 120;        // sans jeton, ?fresh=1 n'est suivi que si le cache a plus de 2 min
 const PAIR_TTL_SECONDS = 90 * 24 * 3600; // un fichier jumelé non renvoyé depuis 90 jours est effacé
 const PAIR_PUT_PER_10_MIN = 30;          // envois par IP et par tranche de 10 min (un /reload = 1 envoi)
+const PAIR_PUT_PER_DAY = 300;            // envois par IP et par jour : protège les 1000 écritures KV quotidiennes gratuites
+const MAX_NAME_LENGTH = 48;              // un nom de personnage Forever (prénom + nom) est bien plus court
 
 // Sous-ressources demandées à l'API pour un personnage.
 // "" = la fiche principale (/profile/wow/character/<slug>).
@@ -128,6 +132,22 @@ const list = (text) => (text || "").split(",").map((s) => s.trim()).filter(Boole
 */
 function characterSlug(name) {
   return String(name ?? "").normalize("NFC").trim().toLocaleLowerCase("fr").replace(/\s+/g, "-");
+}
+
+/*
+  Slug demandé par un visiteur : lettres (accents compris), chiffres,
+  tirets et apostrophes seulement, et pas trop long. Sans ce contrôle, un
+  nom comme ".." remonterait d'un dossier dans l'adresse de l'API
+  Battle.net (/profile/wow/character/.. devient /profile/wow/), et un nom
+  géant remplirait le cache pour rien.
+*/
+function requireSlug(name) {
+  const slug = characterSlug(name);
+  if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
+  if (slug.length > MAX_NAME_LENGTH || !/^[\p{L}\p{N}'-]+$/u.test(slug) || !/[\p{L}\p{N}]/u.test(slug)) {
+    throw new HttpError(400, "Nom de personnage invalide (lettres, espaces, tirets et apostrophes seulement).");
+  }
+  return slug;
 }
 
 /*
@@ -435,25 +455,27 @@ async function fetchItemIcons(env, token, ids, hrefs = {}) {
 
 /*
   Version générale : kind = "item" (objets) ou "spell" (sorts, donc talents).
-  Icônes d'objets gardées dans KV ("icon:<id>"). Icônes de sorts gardées
-  dans le cache Cloudflare ("spellicon:<id>", voir cacheGet), gratuit et
-  sans limite d'écritures : un perso a vite une vingtaine de talents.
+  Icônes gardées dans le cache Cloudflare ("icon:<id>" et "spellicon:<id>",
+  voir cacheGet), gratuit et sans limite d'écritures. Elles étaient avant
+  dans KV : n'importe qui pouvant demander /api/icons, on pouvait ainsi
+  épuiser les 1000 écritures KV gratuites du jour (et bloquer le jumelage).
+  loadOnly : ne fait aucun appel à Battle.net, renvoie seulement les icônes
+  déjà connues ; missing reçoit les ID absents du cache.
 */
-async function fetchIcons(env, token, kind, ids, hrefs = {}) {
+async function fetchIcons(env, token, kind, ids, hrefs = {}, { loadOnly = false, missing = [] } = {}) {
   const icons = {};
-  const useKv = kind === "item";
-  const key = (id) => (useKv ? `icon:${id}` : `spellicon:${id}`);
+  const key = (id) => (kind === "item" ? `icon:${id}` : `spellicon:${id}`);
   await Promise.all(ids.map(async (id) => {
-    const cached = useKv ? (env.ADDON_KV ? await env.ADDON_KV.get(key(id)) : null) : await cacheGet(env, key(id));
+    const cached = await cacheGet(env, key(id));
     if (cached != null) { icons[id] = cached || null; return; } // "" = pas d'icône connue
+    if (loadOnly) { missing.push(id); return; }
     try {
       const response = await fetch(mediaUrl(env, kind, id, hrefs[id]), { headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) { icons[id] = null; return; } // on ne met pas l'échec en cache : on réessaiera
       const data = await response.json();
       const url = arr(data?.assets).find((a) => a.key === "icon")?.value ?? null;
       icons[id] = url;
-      if (useKv) { if (env.ADDON_KV) await env.ADDON_KV.put(key(id), url ?? "", { expirationTtl: ICON_TTL_SECONDS }); }
-      else await cachePut(env, key(id), url ?? "", ICON_TTL_SECONDS);
+      await cachePut(env, key(id), url ?? "", ICON_TTL_SECONDS);
     } catch {
       icons[id] = null;
     }
@@ -762,8 +784,7 @@ async function guildPathOf(request, env, slug, authenticated) {
 }
 
 async function handleGuild(request, env, ctx, name, authenticated) {
-  const slug = characterSlug(name);
-  if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
+  const slug = requireSlug(name);
   const path = await guildPathOf(request, env, slug, authenticated);
   if (!path) throw new HttpError(404, "Ce personnage n'a pas de guilde.");
 
@@ -880,8 +901,7 @@ async function rateLimit(request, env, bucket, max, windowSeconds) {
 }
 
 async function handleCharacter(request, env, ctx, name, authenticated) {
-  const slug = characterSlug(name);
-  if (!slug) throw new HttpError(400, "Nom de personnage manquant.");
+  const slug = requireSlug(name);
 
   const url = new URL(request.url);
   // ?raw=1 (débogage) : réservé au propriétaire du relais.
@@ -929,13 +949,25 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   vient de l'addon (plus récent que Battle.net) et contient des objets
   dont elle n'a pas encore l'icône. Mêmes droits que /api/character.
 */
-async function handleIcons(request, env) {
+async function handleIcons(request, env, authenticated) {
   const ids = [...new Set(list(new URL(request.url).searchParams.get("ids"))
-    .map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    .map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 10_000_000))];
   if (!ids.length) throw new HttpError(400, "Paramètre ids manquant (ex. ?ids=6378,4316).");
   if (ids.length > MAX_ICON_IDS) throw new HttpError(400, `${MAX_ICON_IDS} objets maximum par appel.`);
-  const token = await getAccessToken(env);
-  return json({ icons: await fetchItemIcons(env, token, ids) });
+  /*
+    Icônes déjà en cache : réponse immédiate, sans Battle.net. S'il en
+    manque, l'appel compte comme un appel Battle.net pour la limite par IP
+    (sinon, 60 demandes par minute de 40 objets inconnus feraient 2400
+    appels à Battle.net par minute avec votre clé).
+  */
+  const missing = [];
+  const icons = await fetchIcons(env, null, "item", ids, {}, { loadOnly: true, missing });
+  if (missing.length) {
+    if (!authenticated) await rateLimit(request, env, "bnet", num(env, "BNET_LIMIT_PER_10_MIN", 20), 600);
+    const token = await getAccessToken(env);
+    Object.assign(icons, await fetchItemIcons(env, token, missing));
+  }
+  return json({ icons });
 }
 
 /*
@@ -1029,7 +1061,7 @@ async function handleAddonPut(request, env) {
   if (!env.ADDON_KV) throw new HttpError(500, "Liaison KV ADDON_KV manquante sur le relais.");
   const text = await request.text();
   if (!text.trim()) throw new HttpError(400, "Fichier vide.");
-  if (new TextEncoder().encode(text).length > MAX_ADDON_BYTES) throw new HttpError(413, "Fichier trop gros (5 Mo maximum).");
+  if (new TextEncoder().encode(text).length > MAX_ADDON_BYTES) throw new HttpError(413, "Fichier trop gros (2 Mo maximum).");
   // Vérification légère : on ne stocke que des SavedVariables de l'addon.
   if (!/^\s*ForeverCompanionDB\s*=/m.test(text)) {
     throw new HttpError(400, "Ce n'est pas un fichier ForeverCompanion.lua (ForeverCompanionDB absent).");
@@ -1084,9 +1116,10 @@ async function handlePairPut(request, env) {
   if (!env.ADDON_KV) throw new HttpError(500, "Liaison KV ADDON_KV manquante sur le relais.");
   const code = requirePairCode(request);
   await rateLimit(request, env, "pair", num(env, "PAIR_PUT_PER_10_MIN", PAIR_PUT_PER_10_MIN), 600);
+  await rateLimit(request, env, "pairday", num(env, "PAIR_PUT_PER_DAY", PAIR_PUT_PER_DAY), 86400);
   const text = await request.text();
   if (!text.trim()) throw new HttpError(400, "Fichier vide.");
-  if (new TextEncoder().encode(text).length > MAX_ADDON_BYTES) throw new HttpError(413, "Fichier trop gros (5 Mo maximum).");
+  if (new TextEncoder().encode(text).length > MAX_ADDON_BYTES) throw new HttpError(413, "Fichier trop gros (2 Mo maximum).");
   if (!/^\s*ForeverCompanionDB\s*=/m.test(text)) {
     throw new HttpError(400, "Ce n'est pas un fichier ForeverCompanion.lua (ForeverCompanionDB absent).");
   }
@@ -1146,7 +1179,7 @@ async function route(request, env, ctx) {
   if (isRead && !authenticated) await rateLimit(request, env, "req", num(env, "RATE_LIMIT_PER_MINUTE", 60), 60);
   if (m && request.method === "GET") return handleCharacter(request, env, ctx, decodeURIComponent(m[1]), authenticated);
   if (g && request.method === "GET") return handleGuild(request, env, ctx, decodeURIComponent(g[1]), authenticated);
-  if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env);
+  if (path === "/api/icons" && request.method === "GET") return handleIcons(request, env, authenticated);
   if (path === "/api/characters" && request.method === "GET") return handleCharacters(env, authenticated);
   // Jumelage : protégé par le code de jumelage lui-même, pas par le jeton.
   if (path === "/api/pair" && request.method === "GET") {
@@ -1180,6 +1213,10 @@ export default {
     // sinon la PWA ne pourrait même pas lire le message d'erreur.
     const headers = new Headers(response.headers);
     for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+    // Le navigateur ne doit jamais "deviner" un autre type que celui annoncé
+    // (un fichier de l'addon renvoyé en text/plain ne sera jamais lu comme du HTML).
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Referrer-Policy", "no-referrer");
     // Trop de demandes : on indique dans combien de secondes réessayer.
     if (response.status === 429 && typeof err429 === "number") headers.set("Retry-After", String(err429));
     return new Response(response.body, { status: response.status, headers });

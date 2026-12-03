@@ -33,7 +33,7 @@ flowchart LR
   end
   subgraph CF["Cloudflare (gratuit)"]
     W["Worker relais<br/>garde la clé Battle.net"]
-    KV[("Workers KV<br/>fichiers jumelés, icônes,<br/>noms connus")]
+    KV[("Workers KV<br/>fichiers jumelés,<br/>noms connus")]
     C[("Cache API<br/>réponses 10 min,<br/>compteurs par IP")]
     W <--> KV
     W <--> C
@@ -374,16 +374,16 @@ Lectures libres (avec cache et limite par IP) : `/api/health`,
 | `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
 | `GET /api/guild/<nom>` | guilde du perso `<nom>` et ses membres, cache 10 min ; `?raw=1` (avec le jeton) renvoie les réponses brutes |
 | `GET /api/characters` | noms connus pour l'autocomplétion (jusqu'à 3 000 persos déjà trouvés, plus `ALLOWED_CHARACTERS` ; avec le jeton, ceux du fichier de `/api/addon`) |
-| `GET /api/icons?ids=1,2,3` | icônes d'objets (item-media, namespace static), 40 ID maximum, gardées 30 jours dans KV |
+| `GET /api/icons?ids=1,2,3` | icônes d'objets (item-media, namespace static), 40 ID maximum, gardées 30 jours dans le cache ; les ID hors cache comptent dans la limite Battle.net par IP |
 | `GET /api/pair` | fichier de l'addon envoyé avec ce code (en-tête `X-Uploaded-At`) |
-| `PUT /api/pair` | envoi du fichier par le PC (5 Mo maximum, le code doit figurer dans le fichier) |
+| `PUT /api/pair` | envoi du fichier par le PC (2 Mo maximum, le code doit figurer dans le fichier ; 30 envois par 10 min et 300 par jour et par IP) |
 | `GET /api/addon` | ancien mode : dernier fichier reçu avec le jeton |
 | `PUT /api/addon` | ancien mode : envoi avec le jeton |
 
 Clés de stockage : KV `pair:<sha256>` (fichiers jumelés, 90 jours),
-`icon:<id>` (icônes d'objets, 30 jours), `known:characters` (noms connus),
-`addon:savedvariables` (ancien mode). Cache API : `bnet:<slug>` et
-`guild:<chemin>` et `guildof:<slug>` (10 min), `spellicon:<id>` (30 jours),
+`known:characters` (noms connus), `addon:savedvariables` (ancien mode).
+Cache API : `bnet:<slug>` et `guild:<chemin>` et `guildof:<slug>` (10 min),
+`icon:<id>` et `spellicon:<id>` (30 jours),
 compteurs `rate:...`.
 
 Format renvoyé par `/api/character` (proche de celui de l'addon, pour que

@@ -623,6 +623,47 @@
       assertEqual((await call("/api/guild/brêle-étendard", makeEnv({ PRIVATE: "true" }))).status, 401);
     });
 
+    test("sécurité : nom de perso invalide refusé (400) sans appel à Battle.net", async () => {
+      mockBattleNet();
+      const env = makeEnv();
+      const before = calls.length;
+      // "..%20" : une fois décodé et nettoyé, ".." remonterait d'un dossier dans l'adresse de l'API.
+      for (const name of ["..%20", "a%2Fb", "x".repeat(60), "%3Cscript%3E"]) {
+        assertEqual((await call(`/api/character/${name}`, env)).status, 400, name);
+        assertEqual((await call(`/api/guild/${name}`, env)).status, 400, name);
+      }
+      assertEqual(calls.length, before, "aucun appel à Battle.net");
+      // Les vrais noms (accents, espace, apostrophe) passent toujours.
+      assertEqual((await call("/api/character/Br%C3%AAle%20%C3%89tendard", env)).status, 200);
+    });
+
+    test("sécurité : /api/icons hors cache compté dans la limite Battle.net par IP", async () => {
+      mockBattleNet();
+      const env = makeEnv({ BNET_LIMIT_PER_10_MIN: "2" });
+      const ip = { headers: { "CF-Connecting-IP": "9.9.9.9" } };
+      assertEqual((await call("/api/icons?ids=6378", env, ip)).status, 200);
+      assertEqual((await call("/api/icons?ids=1001", env, ip)).status, 200);
+      assertEqual((await call("/api/icons?ids=2002", env, ip)).status, 429);
+      // Déjà en cache : servi sans compter.
+      assertEqual((await call("/api/icons?ids=6378,1001", env, ip)).status, 200);
+    });
+
+    test("sécurité : réponses avec nosniff, fichier jumelé limité à 2 Mo", async () => {
+      const env = makeEnv();
+      const r = await call("/api/health", env);
+      assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff");
+      const big = PAIRED_LUA + "-- " + "x".repeat(2 * 1024 * 1024);
+      assertEqual((await call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR }, body: big })).status, 413);
+    });
+
+    test("jumelage : limite quotidienne d'envois par IP", async () => {
+      const env = makeEnv({ PAIR_PUT_PER_DAY: "2" });
+      const put = () => call("/api/pair", env, { method: "PUT", headers: { "X-Pair-Code": PAIR, "CF-Connecting-IP": "5.6.7.8" }, body: PAIRED_LUA });
+      assertEqual((await put()).status, 200);
+      assertEqual((await put()).status, 200);
+      assertEqual((await put()).status, 429);
+    });
+
     runTests();
   </script>
 </body>
