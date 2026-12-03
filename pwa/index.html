@@ -129,7 +129,7 @@
       <!-- Exemple chargé (personnage fictif) : on dit ce que c'est et comment le retirer -->
       <p id="demo-banner" class="demo-banner" hidden>
         <span>Ceci est un exemple avec un personnage fictif.</span>
-        <button id="demo-remove" class="btn btn-ghost btn-small" type="button">Retirer l'exemple</button>
+        <button id="demo-remove" class="btn btn-ghost btn-small" type="button">Retirer</button>
       </p>
       <!-- Barre des personnages : un bouton par perso, et « + » pour en ajouter un -->
       <nav id="roster" class="roster" aria-label="Personnages"></nav>
@@ -138,6 +138,8 @@
       <p id="meta" class="meta muted small"></p>
 
       <div class="tabs-bar"><!-- bande collante opaque ; les onglets défilent dedans -->
+      <!-- Flèches : onglet précédent / suivant (ordinateur ; touches ← → aussi) -->
+      <button id="tab-prev" class="tab-arrow" type="button" aria-label="Onglet précédent" title="Onglet précédent (←)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
       <nav class="tabs" aria-label="Sections">
         <a href="#sheet">Fiche et équipement</a>
         <a href="#inventory">Inventaire</a>
@@ -147,6 +149,7 @@
         <a href="#achievements">Hauts faits</a>
         <a href="#guild">Guilde</a>
       </nav>
+      <button id="tab-next" class="tab-arrow" type="button" aria-label="Onglet suivant" title="Onglet suivant (→)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       </div>
       <p class="swipe-hint muted small">Glissez vers la gauche ou la droite pour changer d'onglet</p>
 

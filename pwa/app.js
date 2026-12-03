@@ -1251,19 +1251,21 @@ function insertAtCursor(input, text) {
 }
 
 /*
-  Onglets en pages, sur téléphone seulement.
-  Sur ordinateur, toutes les cartes sont affichées et les onglets sont de
-  simples liens vers chaque carte. Sur téléphone, on n'affiche qu'une
-  carte à la fois : toucher un onglet l'ouvre, et glisser le doigt vers
-  la gauche ou la droite passe à l'onglet suivant ou précédent.
+  Onglets en pages, sur tous les écrans.
+  On n'affiche qu'une carte à la fois, sur téléphone comme sur ordinateur :
+  plus besoin de faire défiler toute la page pour trouver une section.
+  - Toucher ou cliquer un onglet ouvre sa carte.
+  - Sur téléphone : glisser le doigt vers la gauche ou la droite passe à
+    l'onglet suivant ou précédent.
+  - Sur ordinateur : les flèches ‹ › de la bande des onglets, ou les
+    touches ← et → du clavier, font la même chose.
 
-  "Téléphone" = écran étroit ET doigt (pointer: coarse). matchMedia teste
-  une media query CSS depuis JS ; son événement "change" prévient quand
-  le résultat change (rotation, fenêtre redimensionnée).
+  PHONE ("téléphone" = écran étroit ET doigt) ne sert plus qu'à l'indice
+  « Glissez... ». matchMedia teste une media query CSS depuis JS.
 
   On écoute les événements "touch" (doigt) et non "pointer" : la souris
-  n'en produit jamais, le glissement ne peut donc pas se déclencher sur
-  ordinateur.
+  n'en produit jamais, le glissement ne peut donc pas se déclencher à la
+  souris (sur ordinateur, ce sont les flèches et le clavier).
 */
 const PHONE = window.matchMedia("(max-width: 719px) and (pointer: coarse)");
 let currentTab = "sheet";
@@ -1284,25 +1286,42 @@ function showTab(id, direction = 0) {
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   for (const tid of tabIds()) $(tid)?.classList.toggle("is-active", tid === id);
-  if (!PHONE.matches) return;
+
+  // Flèches ‹ › : grisées au premier et au dernier onglet.
+  const ids = tabIds(), i = ids.indexOf(id);
+  const prev = $("tab-prev"), next = $("tab-next");
+  if (prev) prev.disabled = i <= 0;
+  if (next) next.disabled = i === -1 || i >= ids.length - 1;
 
   // L'onglet actif reste visible dans la bande des onglets (qui défile).
   const active = tabLinks().find((a) => a.hash === `#${id}`);
   const nav = active?.parentElement;
-  if (nav) nav.scrollTo({ left: active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2, behavior: reducedMotion() ? "auto" : "smooth" });
+  if (nav && nav.scrollWidth > nav.clientWidth) {
+    nav.scrollTo({ left: active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2, behavior: reducedMotion() ? "auto" : "smooth" });
+  }
 
   // Si l'on était descendu dans la carte précédente, on remonte au début de la nouvelle.
+  const card = $(id);
+  if (!card) return;
   const bar = document.querySelector(".tabs-bar").getBoundingClientRect().bottom;
-  const top = $(id).getBoundingClientRect().top;
+  const top = card.getBoundingClientRect().top;
   if (top < bar) window.scrollBy(0, top - bar - 4);
 
   // Petite entrée glissée depuis le côté d'où l'on vient (Web Animations API).
   if (direction && !reducedMotion()) {
-    $(id).animate([
-      { transform: `translateX(${direction * 40}%)`, opacity: 0 },
+    card.animate([
+      { transform: `translateX(${direction * 40}px)`, opacity: 0 },
       { transform: "none", opacity: 1 },
-    ], { duration: 200, easing: "ease-out" });
+    ], { duration: 180, easing: "ease-out" });
   }
+}
+
+// Passe à l'onglet voisin : step = +1 (suivant) ou -1 (précédent).
+function stepTab(step) {
+  const ids = tabIds(), i = ids.indexOf(currentTab) + step;
+  if (i < 0 || i >= ids.length) return false;
+  showTab(ids[i], step);
+  return true;
 }
 
 function setupSwipeTabs() {
@@ -1316,21 +1335,35 @@ function setupSwipeTabs() {
   const SWIPED_KEY = "foreverCompanion:swiped";
   try { if (localStorage.getItem(SWIPED_KEY)) content.classList.add("swiped"); } catch { /* sans importance */ }
 
-  const applyMode = () => {
-    content.classList.toggle("paged", PHONE.matches);
-    showTab(currentTab);
-  };
-  PHONE.addEventListener("change", applyMode);
-  applyMode();
+  content.classList.add("paged");
+  showTab(currentTab);
 
-  // Toucher un onglet : sur téléphone, on ouvre la carte au lieu de sauter dans la page.
+  // Toucher ou cliquer un onglet : on ouvre la carte au lieu de sauter dans la page.
   document.querySelector(".tabs").addEventListener("click", (e) => {
     const a = e.target.closest("a");
-    if (!a || !PHONE.matches) return;
+    if (!a) return;
     e.preventDefault();
     const ids = tabIds();
     const to = a.hash.slice(1);
     showTab(to, Math.sign(ids.indexOf(to) - ids.indexOf(currentTab)));
+  });
+
+  // Flèches ‹ › autour des onglets (ordinateur surtout).
+  $("tab-prev")?.addEventListener("click", () => stepTab(-1));
+  $("tab-next")?.addEventListener("click", () => stepTab(1));
+
+  /*
+    Clavier : ← et → changent d'onglet. Pas pendant une saisie (le curseur
+    doit pouvoir bouger dans le champ), ni quand une fenêtre (réglages...)
+    est ouverte, ni avec Ctrl / Alt / Cmd (raccourcis du navigateur).
+  */
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (content.hidden || content.dataset.view !== "full") return;
+    if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (stepTab(e.key === "ArrowRight" ? 1 : -1)) e.preventDefault();
   });
 
   /*

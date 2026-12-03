@@ -596,7 +596,10 @@ img.chip-avatar:not(.loaded) { visibility: hidden; }
 #content.paged .grid { touch-action: pan-y pinch-zoom; overflow-x: clip; }
 #content.paged .grid > .card { min-height: 50vh; }
 #content.paged .tabs a.is-active { background: var(--gold-dark); border-color: var(--gold); color: #fff; }
-#content.paged[data-view="full"]:not(.swiped) .swipe-hint { display: block; }
+/* L'indice « Glissez... » : seulement au doigt (sur ordinateur, il y a les flèches) */
+@media (pointer: coarse) {
+  #content.paged[data-view="full"]:not(.swiped) .swipe-hint { display: block; }
+}
 .swipe-hint { display: none; text-align: center; margin: -4px 0 6px; }
 
 /* ----------------------------------------------------------------------
@@ -655,3 +658,52 @@ label.link { display: inline; }
 /* Liens de téléchargement de l'installateur */
 a.btn { text-decoration: none; text-align: center; }
 .settings-section a:not(.btn) { color: var(--gold); }
+
+/* ----------------------------------------------------------------------
+   Design allégé (une carte à la fois sur tous les écrans)
+   ---------------------------------------------------------------------- */
+
+/* Une seule colonne : la carte affichée prend toute la largeur. */
+#content.paged .grid { grid-template-columns: minmax(0, 1fr); }
+/* L'onglet actif sert de titre : le titre de la carte devient invisible
+   à l'écran, mais reste lu par les lecteurs d'écran. */
+#content.paged .grid > .card > h2 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; margin: 0; padding: 0; border: 0;
+}
+#content.paged .grid > .card { position: relative; }
+
+/* Bande des onglets : flèches ‹ › de part et d'autre, onglets au milieu */
+.tabs-bar { display: flex; align-items: center; gap: 6px; }
+.tabs-bar .tabs { flex: 1; min-width: 0; }
+.tab-arrow {
+  flex-shrink: 0; width: 34px; height: 34px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--border);
+  background: transparent; color: var(--gold); cursor: pointer;
+}
+.tab-arrow .icon { width: 18px; height: 18px; }
+.tab-arrow:hover:not(:disabled) { border-color: var(--gold-dark); background: var(--bg-elev-2); }
+.tab-arrow:disabled { opacity: 0.3; cursor: default; }
+.tab-arrow:focus-visible { outline: 2px solid var(--fel); outline-offset: 2px; }
+/* Au doigt, on glisse : les flèches sont inutiles et prendraient de la place */
+@media (pointer: coarse) and (max-width: 719px) { .tab-arrow { display: none; } }
+/* Onglet actif : doré, plus discret que le bouton plein */
+#content.paged .tabs a.is-active { background: rgba(226, 191, 107, 0.14); border-color: var(--gold); color: var(--gold); }
+.tabs a { border-color: transparent; color: var(--muted); }
+.tabs a:hover { color: var(--text); }
+
+/* Bandeau de l'exemple : une ligne fine au lieu d'un gros bloc */
+.demo-banner { flex-wrap: nowrap; padding: 4px 6px 4px 12px; font-size: 0.85rem; color: var(--muted); }
+.demo-banner .btn-small { min-height: 32px; flex-shrink: 0; }
+
+/* Lignes « Source : ... » et date d'export : plus discrètes */
+.source, .meta { font-size: 0.72rem; opacity: 0.8; }
+
+/* Inventaire sur grand écran : la liste passe sur deux colonnes */
+@media (min-width: 900px) {
+  #content.paged #inventory .list { columns: 2; column-gap: 32px; }
+  #content.paged #inventory .list li { break-inside: avoid; }
+}
+/* Cartes moins encadrées : fond plat, bord plus léger */
+.card { background: var(--bg-elev); border-color: rgba(58, 47, 32, 0.6); }

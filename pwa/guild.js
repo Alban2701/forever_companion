@@ -139,13 +139,9 @@ async function loadVisit() {
   if (visit === v) render();
 }
 
-/*
-  Montre une carte : sur téléphone, on ouvre son onglet ; sur ordinateur
-  (toutes les cartes sont affichées), on fait défiler jusqu'à elle.
-*/
+// Montre une carte : on ouvre son onglet (une carte à la fois, sur tous les écrans).
 function goToCard(id) {
-  showTab(id, PHONE.matches ? 1 : 0);
-  if (!PHONE.matches) $(id).scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" });
+  showTab(id, 1);
 }
 
 // Quitte la consultation. tab : carte à montrer ensuite (null = ne rien changer).
