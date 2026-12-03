@@ -70,6 +70,7 @@ forever_companion/
 │   ├── config.js                   relais par défaut (defaultRelayUrl)
 │   ├── app.js                      état, rendu, mannequin, infobulles, accueil, réglages, swipe
 │   ├── guild.js                    onglet Guilde et consultation d'un membre
+│   ├── guides.js                   onglet Guides (liens lore, donjons, quêtes)
 │   ├── sync.js                     appels au relais, lien #fc-setup, fusion addon + Battle.net
 │   ├── lua-parser.js               parseur Lua minimal (SavedVariables vers objet JS)
 │   ├── vendor/qrcode.js            bibliothèque QR code (MIT, copiée telle quelle)

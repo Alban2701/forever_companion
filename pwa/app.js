@@ -387,6 +387,7 @@ function render() {
   renderReputations(c);
   renderAchievements(c);
   renderGuild(entry, c);
+  renderGuides(c);
 }
 
 /*
@@ -1104,7 +1105,7 @@ function renderQuests(c) {
       nodes.push(el("div", { class: "quest" },
         el("div", { class: "quest-head" },
           q.level != null ? el("span", { class: `lvl ${levelClass(q.level, playerLevel)}`, text: `[${q.level}]` }) : null,
-          el("span", { class: "quest-title", text: q.title ?? "Quête" }),
+          questLink(q.title), // lien vers Wowhead (guides.js)
           badge(q.state)),
         objectives.length ? el("ul", { class: "objectives" }, objectives.map((o) =>
           el("li", { class: o.done ? "ok" : null, text: o.text ?? "" }))) : null,

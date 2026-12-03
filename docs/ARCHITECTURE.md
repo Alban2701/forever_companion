@@ -22,7 +22,7 @@ flowchart LR
   Relay -- "JSON simplifié<br/>+ fichier de l'addon" --> PWA
   File -. "ouvert ou glissé<br/>à la main" .-> PWA
   subgraph PWA["PWA (navigateur PC ou téléphone)"]
-    Parser["lua-parser.js"] --> Merge["sync.js<br/>mergeCharacter"] --> Render["app.js + guild.js<br/>(rendu)"]
+    Parser["lua-parser.js"] --> Merge["sync.js<br/>mergeCharacter"] --> Render["app.js + guild.js + guides.js<br/>(rendu)"]
     Render <--> LS[("localStorage")]
     SW["sw.js<br/>(cache hors ligne)"]
   end
@@ -154,12 +154,13 @@ sequenceDiagram
 | `lua-parser.js` | parseur Lua minimal (SavedVariables vers objet JS) |
 | `sync.js` | réglages, appels au relais, lien de configuration `#fc-setup`, fusion addon + Battle.net (fonctions pures, testées) |
 | `guild.js` | onglet Guilde, consultation en lecture seule d'un membre |
+| `guides.js` | onglet Guides : liens vers Wowhead Forever et warcraft.wiki.gg (aucun texte copié), liens des titres de quêtes |
 | `app.js` | état, rendu des onglets, mannequin et infobulles, accueil, réglages, swipe |
 | `sw.js` | service worker : cache de l'appli et des images Blizzard |
 | `vendor/qrcode.js` | génération des QR codes (bibliothèque MIT copiée telle quelle) |
 
 Tous sont des scripts classiques (pas de modules) chargés dans cet ordre :
-`config.js`, `lua-parser.js`, `qrcode.js`, `sync.js`, `guild.js`, `app.js`.
+`config.js`, `lua-parser.js`, `qrcode.js`, `sync.js`, `guild.js`, `guides.js`, `app.js`.
 `guild.js` utilise des noms définis par `app.js` : c'est possible car ils
 ne sont lus qu'à l'exécution, une fois tout chargé.
 

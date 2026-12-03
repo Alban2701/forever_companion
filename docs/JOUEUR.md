@@ -55,10 +55,11 @@ Les onglets en haut de la page :
 | **Fiche et équipement** | Niveau, race, classe, guilde, titre, niveau d'objet, talents. Au centre, le rendu du personnage ; autour, l'équipement disposé comme dans la fenêtre Personnage du jeu (bordure à la couleur de la qualité). |
 | **Inventaire** | Contenu des sacs, avec filtre par nom ou numéro d'objet. N'apparaît qu'avec l'addon (section 6). |
 | **Métiers** | Métiers, niveaux et recettes connues. |
-| **Quêtes** | Journal de quêtes ; avec l'addon, les zones, niveaux et objectifs en plus. |
+| **Quêtes** | Journal de quêtes ; avec l'addon, les zones, niveaux et objectifs en plus. Touchez le titre d'une quête pour la chercher sur Wowhead. |
 | **Réputations** | Factions et niveau de réputation. |
 | **Hauts faits** | Points et derniers hauts faits obtenus. |
 | **Guilde** | Infos de la guilde et liste des membres (voir plus bas). |
+| **Guides** | Liens vers le lore et les guides : l'histoire de la race et de la classe du perso, sa zone, les donjons de Forever de son niveau, les nouveautés de Forever. Les pages s'ouvrent sur Wowhead ou le wiki Warcraft (en anglais). |
 
 **Infobulles** : touchez (ou survolez à la souris) un objet ou un talent
 pour voir sa description complète, comme en jeu : statistiques, dégâts,

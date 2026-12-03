@@ -148,6 +148,7 @@
         <a href="#reputations">Réputations</a>
         <a href="#achievements">Hauts faits</a>
         <a href="#guild">Guilde</a>
+        <a href="#guides">Guides</a>
       </nav>
       <button id="tab-next" class="tab-arrow" type="button" aria-label="Onglet suivant" title="Onglet suivant (→)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       </div>
@@ -166,6 +167,8 @@
         <section id="reputations" class="card"><h2>Réputations</h2><div class="card-body"></div></section>
         <section id="achievements" class="card"><h2>Hauts faits</h2><div class="card-body"></div></section>
         <section id="guild" class="card card-wide"><h2>Guilde</h2><div class="card-body"></div></section>
+        <!-- Liens vers le lore et les guides (voir guides.js) -->
+        <section id="guides" class="card card-wide"><h2>Lore et guides</h2><div class="card-body"></div></section>
       </div>
 
       <p class="footer muted small"><span id="privacy-note"></span></p>
@@ -304,6 +307,7 @@
   <script src="sync.js"></script>
   <!-- guild.js ne fait que déclarer des fonctions utilisées par app.js : il passe avant -->
   <script src="guild.js"></script>
+  <script src="guides.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

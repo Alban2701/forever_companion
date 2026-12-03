@@ -168,6 +168,12 @@ summary { cursor: pointer; color: var(--gold); }
 .badge.progress { color: var(--muted); }
 .objectives { list-style: none; margin: 4px 0 0; padding-left: 4px; font-size: 0.9rem; }
 .objectives li::before { content: "○ "; color: var(--muted); }
+
+/* Guides (guides.js) : liens externes */
+a.ext { color: var(--gold); text-decoration: none; }
+a.ext:hover, a.ext:focus-visible { text-decoration: underline; }
+a.ext::after { content: " ↗"; font-size: 0.75em; opacity: 0.7; } /* signale un lien qui sort de l'appli */
+.link-list li.here { background: rgba(255, 209, 0, 0.06); }
 .objectives li.ok { color: var(--muted); text-decoration: line-through; }
 .objectives li.ok::before { content: "● "; color: var(--fel); }
 /* Couleur de difficulté selon l'écart de niveau avec le personnage */
