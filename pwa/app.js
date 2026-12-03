@@ -404,6 +404,45 @@ function render() {
   renderGuides(c);
 }
 
+/*
+  Thème : "auto" (celui du système), "dark" ou "light".
+  On pose data-theme sur <html> : le CSS (fin de style.css) redéfinit
+  alors ses couleurs. Le choix reste sur cet appareil (localStorage), comme
+  un réglage d'affichage : il n'a rien à faire dans les réglages partagés
+  par QR code. Le petit script en haut d'index.html le réapplique au
+  chargement, avant l'affichage.
+  Les deux <meta name="theme-color"> (couleur de la barre du navigateur)
+  suivent le système ; si l'on force un thème, on les aligne dessus.
+*/
+const THEME_KEY = "foreverCompanion:theme";
+const THEME_COLORS = { dark: "#121110", light: "#efe8d8" };
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  if (theme === "dark" || theme === "light") root.dataset.theme = theme;
+  else delete root.dataset.theme;
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    const own = meta.media.includes("light") ? "light" : "dark";
+    meta.content = THEME_COLORS[root.dataset.theme ?? own];
+  }
+}
+
+function setupThemeSelect() {
+  const select = $("theme-select");
+  let saved = "auto";
+  try { saved = localStorage.getItem(THEME_KEY) ?? "auto"; } catch { /* navigation privée */ }
+  select.value = saved;
+  applyTheme(saved);
+  // Le changement s'applique tout de suite (pas besoin d'« Enregistrer »).
+  select.addEventListener("change", () => {
+    applyTheme(select.value);
+    try {
+      if (select.value === "auto") localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, select.value);
+    } catch { /* sans importance : le thème vaut pour cette visite */ }
+  });
+}
+
 // Vue de la zone de contenu ("empty", "pending", "full"), recopiée sur <body>
 // pour la barre du haut (sur ordinateur, les onglets y sont, hors de #content).
 function setView(view) {
@@ -2219,6 +2258,7 @@ function setupSync() {
     $("settings-test").replaceChildren(el("li", { class: "ok", text: "Lien reconnu : vérifiez puis enregistrez." }));
   });
   $("settings-form").addEventListener("submit", saveSettingsForm);
+  setupThemeSelect();
   // Entrée dans un champ du formulaire n'enregistre pas par surprise (sauf dans le champ du perso, géré à part).
   $("settings-form").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.matches("input[name]")) e.preventDefault();

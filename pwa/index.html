@@ -5,13 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Forever Companion</title>
   <meta name="description" content="Compagnon hors ligne pour vos personnages de WoW Forever.">
-  <meta name="theme-color" content="#14110c">
+  <!-- Couleur de la barre du navigateur sur téléphone, selon le thème -->
+  <meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#efe8d8" media="(prefers-color-scheme: light)">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css">
+  <!--
+    Thème choisi dans les réglages (sombre / clair), posé AVANT l'affichage
+    pour éviter un éclair de l'autre thème. Sans choix : celui du système.
+  -->
+  <script>
+    try {
+      var t = localStorage.getItem("foreverCompanion:theme");
+      if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+    } catch (e) { /* navigation privée : thème du système */ }
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -196,6 +208,15 @@
         <h3>Options</h3>
         <label class="field-inline">
           <input name="auto" type="checkbox"> Mettre à jour automatiquement à l'ouverture de l'appli
+        </label>
+        <!-- Thème : s'applique tout de suite et reste sur cet appareil (voir applyTheme) -->
+        <label class="field field-row">
+          <span>Thème</span>
+          <select id="theme-select" aria-label="Thème">
+            <option value="auto">Comme le système</option>
+            <option value="dark">Sombre</option>
+            <option value="light">Clair</option>
+          </select>
         </label>
         <div class="row-actions">
           <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>

@@ -786,3 +786,173 @@ body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
 .about-ai { border: 1px solid var(--gold-dark); border-radius: var(--radius); padding: 4px 12px 10px; background: var(--bg-elev-2); }
 /* Un seul bouton : il prend toute la largeur de la barre du bas */
 .dialog-actions.sticky-actions.about-actions { grid-template-columns: 1fr; }
+
+/* ======================================================================
+   Thèmes : sombre « Grimoire brut » et clair « Carnet de terrain »
+   ----------------------------------------------------------------------
+   Style volontairement brut : angles droits, aucun dégradé, aucun halo.
+   Les couleurs passent toutes par des variables (--bg, --text...) :
+   le thème clair ne fait que les redéfinir.
+
+   Quel thème ?
+   - Par défaut, celui du système (prefers-color-scheme).
+   - Réglages > Options > Thème peut forcer « Sombre » ou « Clair » : l'appli
+     pose alors data-theme="dark" ou "light" sur <html> (voir applyTheme).
+   Cette section est en fin de fichier : elle l'emporte sur les règles
+   précédentes à spécificité égale.
+   ====================================================================== */
+
+/* ---------- Sombre (par défaut) : Grimoire brut ---------- */
+:root {
+  --bg: #121110; --bg-elev: #121110; --bg-elev-2: #1c1a17;
+  --border: #3b3631; --rule: #2a2622;
+  --text: #d9d2c3; --muted: #8a8276;
+  --gold: #c9a24a; --gold-dark: #6e5a2c; --fel: #7fb842; --danger: #d0604f;
+  --on-accent: #121110;          /* texte posé sur un fond doré */
+  --accent-soft: rgba(201, 162, 74, 0.10);
+  --surface: #181614;            /* champs de saisie, cases d'équipement */
+  --model-bg: #0d0c0b;           /* fond du rendu du perso */
+  --sil-fill: #2a2622; --sil-stroke: #3b3631;
+  --q1-border: #8a857a;          /* objet commun : blanc trop vif en bordure */
+  --radius: 0px;
+  --font-title: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-text: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  color-scheme: dark;
+}
+
+/* ---------- Clair : Carnet de terrain ----------
+   Écrit deux fois : une pour « Automatique » quand le système est en clair,
+   une pour le choix « Clair » forcé. CSS ne sait pas partager un bloc
+   entre une @media et un sélecteur. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #efe8d8; --bg-elev: #efe8d8; --bg-elev-2: #e4dbc6;
+    --border: #b9ab8c; --rule: #cfc3a8;
+    --text: #2b241b; --muted: #6f6450;
+    --gold: #8a2b1d; --gold-dark: #8a2b1d; --fel: #3f7a1f; --danger: #a3261a;
+    --on-accent: #efe8d8;
+    --accent-soft: rgba(138, 43, 29, 0.08);
+    --surface: #f6f1e4;
+    --model-bg: #d9cfb8;
+    --sil-fill: #c8bc9f; --sil-stroke: #a89a7a;
+    --q0: #7a7a7a; --q1: #2b241b; --q2: #2f8a10; --q3: #1f5fa8; --q4: #7a35b0; --q5: #b85a00;
+    --q1-border: #2b241b;
+    --font-text: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #efe8d8; --bg-elev: #efe8d8; --bg-elev-2: #e4dbc6;
+  --border: #b9ab8c; --rule: #cfc3a8;
+  --text: #2b241b; --muted: #6f6450;
+  --gold: #8a2b1d; --gold-dark: #8a2b1d; --fel: #3f7a1f; --danger: #a3261a;
+  --on-accent: #efe8d8;
+  --accent-soft: rgba(138, 43, 29, 0.08);
+  --surface: #f6f1e4;
+  --model-bg: #d9cfb8;
+  --sil-fill: #c8bc9f; --sil-stroke: #a89a7a;
+  --q0: #7a7a7a; --q1: #2b241b; --q2: #2f8a10; --q3: #1f5fa8; --q4: #7a35b0; --q5: #b85a00;
+  --q1-border: #2b241b;
+  --font-text: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  color-scheme: light;
+}
+
+/* ---------- Règles communes aux deux thèmes ---------- */
+body { background: var(--bg); font-size: 14px; }
+.topbar { background: var(--bg); backdrop-filter: none; border-bottom: 2px solid var(--border); }
+.brand, .brand span { color: var(--text); }
+
+/* Angles droits partout (sauf pastilles rondes : pièces, sources) */
+.btn, .chip, .tabs a, .tab-arrow, .badge, .tag, .name-chip, .accent, .member, .choice,
+.search, .field input, .picker-input, select, .dialog, .demo-banner, .message, .pd-slot,
+.paperdoll, .pd-model, .bar, .bar > span, .avatar, .chip-avatar, .card, .talent,
+.talent-icon, .mini-icon, .pd-ilvl, .visit-bar, .picker-matches .match, .qr { border-radius: 0 !important; }
+
+/* Boutons : plats. Le principal est plein, les autres simplement cerclés. */
+.btn { border-color: var(--border); color: var(--text); }
+.btn-primary { background: var(--gold); border-color: var(--gold); color: var(--on-accent); }
+.btn-ghost:hover { background: var(--bg-elev-2); }
+.btn-danger { border-color: var(--danger); color: var(--danger); }
+
+/* Champs de saisie */
+.search, .field input, .picker-input, select, .accent { background: var(--surface); border-color: var(--border); }
+
+/* Cartes : un simple filet en haut, pas de cadre ni de fond */
+.card { background: transparent; border: 0; border-top: 1px solid var(--border); padding: 14px 0; }
+@media (max-width: 559px) { .card { padding: 12px 0; } }
+.list li, details, .quest, .char-list li, .settings-section { border-color: var(--rule); }
+.list li { border-bottom-style: dotted; }
+
+/* Persos */
+.chip { background: transparent; border-color: var(--border); }
+.chip.active { background: var(--bg-elev-2); border-color: var(--gold); box-shadow: none; }
+.chip-add { border-style: dashed; color: var(--gold); }
+.chip-avatar, .avatar { border-color: var(--border); }
+.chip-avatar.initial { background: var(--bg-elev-2); color: var(--gold); }
+
+/* Onglets : texte simple, l'actif est souligné */
+.tabs-bar { background: var(--bg); }
+.tabs a { border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; color: var(--muted); }
+.tabs a:hover { color: var(--text); }
+.tabs a.is-active,
+#content.paged .tabs a.is-active { background: transparent; border-color: var(--gold); color: var(--text); }
+.tab-arrow { border-color: var(--border); color: var(--text); }
+
+/* Mannequin */
+.paperdoll { background: transparent; border: 1px solid var(--border); }
+.pd-model { background: var(--model-bg); border-color: var(--border); }
+.pd-silhouette { fill: var(--sil-fill); stroke: var(--sil-stroke); }
+.pd-slot { background: var(--surface); box-shadow: none; border: 1px solid var(--border); color: var(--muted); }
+.pd-slot.filled.q1 { border-color: var(--q1-border); }
+.pd-slot.active, .pd-slot:hover { box-shadow: 0 0 0 2px var(--gold); }
+.pd-ilvl { background: var(--bg); border: 1px solid var(--border); }
+.talent-icon, .mini-icon { border-color: var(--border); background: var(--surface); }
+
+/* Barres : fines et pleines */
+.bar { height: 5px; background: var(--bg-elev-2); }
+.bar > span { background: var(--gold); }
+.bar.fel > span { background: var(--fel); }
+
+/* Bandeaux et messages : filet, pas de fond coloré */
+.demo-banner, .visit-bar { background: transparent; border: 1px dashed var(--border); }
+.message { background: transparent; border: 1px solid var(--border); border-left: 3px solid var(--fel); }
+.message.error { border-left-color: var(--danger); }
+
+/* Accueil, guilde, réglages */
+.choice, .choice-main, .member { background: transparent; border-color: var(--border); }
+.choice:hover, .choice:focus-visible, .member:active:not(:disabled), .member.is-current { background: var(--bg-elev-2); }
+.choice-main { border-color: var(--gold); }
+.dialog { background: var(--bg); border: 2px solid var(--border); }
+.sticky-actions { background: var(--bg); }
+.link-list li.here { background: var(--accent-soft); }
+.name-chip { color: var(--gold); border-color: var(--border); }
+
+/* Titres : petites capitales sobres, filet fin */
+h2 { letter-spacing: 0.08em; border-color: var(--border); }
+
+/* Clair : liens et titres en encre rouge brique, onglets en italique */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .tabs a:not(.is-active) { font-style: italic; }
+  :root:not([data-theme="dark"]) .coin.g { background: #c79a12; }
+  :root:not([data-theme="dark"]) .lvl.red { color: #c0261c; }
+  :root:not([data-theme="dark"]) .lvl.orange { color: #c2620a; }
+  :root:not([data-theme="dark"]) .lvl.yellow { color: #8f7400; }
+  :root:not([data-theme="dark"]) .lvl.green { color: #2f8a10; }
+  :root:not([data-theme="dark"]) .lvl.grey { color: #7a7a7a; }
+}
+:root[data-theme="light"] .tabs a:not(.is-active) { font-style: italic; }
+:root[data-theme="light"] .coin.g { background: #c79a12; }
+/* Couleurs de difficulté des quêtes, foncées pour rester lisibles sur le papier */
+:root[data-theme="light"] .lvl.red { color: #c0261c; }
+:root[data-theme="light"] .lvl.orange { color: #c2620a; }
+:root[data-theme="light"] .lvl.yellow { color: #8f7400; }
+:root[data-theme="light"] .lvl.green { color: #2f8a10; }
+:root[data-theme="light"] .lvl.grey { color: #7a7a7a; }
+
+/* Sombre : onglets en minuscules, façon notes au crayon */
+:root:not([data-theme="light"]) .tabs a { text-transform: lowercase; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .tabs a { text-transform: none; } }
+
+/* Réglages : libellé et liste déroulante sur la même ligne */
+.field-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.field-row select { min-width: 12em; }
