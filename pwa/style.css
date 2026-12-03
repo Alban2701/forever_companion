@@ -777,3 +777,12 @@ body.topnav-on .topnav .chip-add .chip-name { display: none; }
 /* Les persos gardent leur largeur ; ce sont les onglets qui défilent s'il manque de la place */
 body.topnav-on .topnav .roster { flex: 0 0 auto; max-width: 45%; }
 body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
+
+/* ---------- À propos ---------- */
+.about p { line-height: 1.5; }
+.about-list { margin: 0; padding-left: 20px; line-height: 1.5; }
+.about-list li { margin-bottom: 6px; }
+/* L'encadré IA est mis en avant : c'est l'info qu'on veut voir lue */
+.about-ai { border: 1px solid var(--gold-dark); border-radius: var(--radius); padding: 4px 12px 10px; background: var(--bg-elev-2); }
+/* Un seul bouton : il prend toute la largeur de la barre du bas */
+.dialog-actions.sticky-actions.about-actions { grid-template-columns: 1fr; }

@@ -25,6 +25,8 @@
       <!-- Sur téléphone, seules les icônes s'affichent (le texte .btn-label est masqué par le CSS). -->
       <button id="install-btn" class="btn btn-ghost" type="button" title="Installer l'appli" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span class="btn-label">Installer</span></button>
       <button id="sync-btn" class="btn btn-primary" type="button" title="Mettre à jour les infos" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="btn-label">Mettre à jour</span></button>
+      <!-- À propos : ce que fait l'appli et comment elle a été faite (fenêtre about-dialog) -->
+      <button class="btn btn-ghost btn-icon" type="button" data-about aria-label="À propos" title="À propos de l'appli"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
       <button id="settings-btn" class="btn btn-ghost btn-icon" type="button" aria-label="Réglages" title="Réglages"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <!-- Sélecteur de fichier partagé (accueil et réglages) -->
       <input id="file-input" type="file" accept=".lua,.txt,text/plain" hidden>
@@ -58,6 +60,7 @@
           </button>
         </div>
         <button id="demo-btn" class="link" type="button">Juste voir un exemple</button>
+        <p class="small"><button class="link" type="button" data-about>À propos de l'appli</button></p>
       </div>
 
       <div data-step="link" hidden>
@@ -119,6 +122,7 @@
             <li><button class="link" type="button" data-go="link">J'ai reçu un lien ou un QR code</button></li>
             <li><button id="quick-demo" class="link" type="button">Voir un exemple</button></li>
             <li><button class="link" type="button" data-go="relay">J'utilise mon propre relais</button></li>
+            <li><button class="link" type="button" data-about>À propos de l'appli</button></li>
           </ul>
         </div>
       </div>
@@ -173,7 +177,7 @@
         <section id="guides" class="card card-wide"><h2>Lore et guides</h2><div class="card-body"></div></section>
       </div>
 
-      <p class="footer muted small"><span id="privacy-note"></span></p>
+      <p class="footer muted small"><span id="privacy-note"></span> <button class="link" type="button" data-about>À propos</button></p>
     </div>
   </main>
 
@@ -197,6 +201,7 @@
           <button id="share-btn" class="btn btn-ghost" type="button">Configurer un autre appareil (QR code)</button>
           <button id="demo-btn-2" class="btn btn-ghost" type="button">Voir un exemple</button>
           <button id="demo-remove-2" class="btn btn-ghost" type="button" hidden>Retirer l'exemple</button>
+          <button class="btn btn-ghost" type="button" data-about>À propos de l'appli</button>
         </div>
       </section>
 
@@ -299,6 +304,58 @@
     <div class="dialog-actions">
       <button id="share-copy" class="btn btn-ghost" type="button">Copier le lien</button>
       <button id="share-close" class="btn btn-primary" type="button">Fermer</button>
+    </div>
+  </dialog>
+
+  <!--
+    À propos : présentation de l'appli, vie privée, et mention claire
+    qu'elle a été en grande partie écrite par une IA. Texte fixe, ouvert
+    par tout bouton portant l'attribut data-about (voir setupAbout dans app.js).
+  -->
+  <dialog id="about-dialog" class="dialog dialog-tall about" aria-labelledby="about-title">
+    <h2 id="about-title">À propos de Forever Companion</h2>
+
+    <section class="settings-section">
+      <p>Forever Companion est un compagnon <strong>non officiel</strong> pour <strong>WoW Forever</strong>. Il permet de suivre vos personnages en dehors du jeu, sur téléphone ou sur ordinateur, sans compte à créer et sans publicité.</p>
+    </section>
+
+    <section class="settings-section about-ai">
+      <h3>Une appli faite en grande partie par une IA</h3>
+      <p>Par souci de transparence : <strong>cette appli a été principalement générée par une intelligence artificielle</strong> (Claude, d'Anthropic). Le code de l'appli, de l'addon et du relais, les textes et la documentation ont été écrits pour l'essentiel par l'IA.</p>
+      <p>L'auteur du projet a imaginé l'appli, choisi chaque fonction, guidé le travail, testé le résultat en jeu et décide de ce qui est publié.</p>
+      <p class="muted small">Des erreurs restent possibles, comme dans tout logiciel. Si une info vous semble fausse, fiez-vous au jeu.</p>
+    </section>
+
+    <section class="settings-section">
+      <h3>Ce que fait l'appli</h3>
+      <ul class="about-list">
+        <li><strong>Fiche et équipement</strong> : le rendu du personnage et ses objets, avec leurs infobulles et ses talents.</li>
+        <li><strong>Inventaire, or et objectifs de quête</strong> : avec l'addon facultatif, installé sur le PC où vous jouez.</li>
+        <li><strong>Métiers, réputations, hauts faits</strong> et le <strong>journal de quêtes</strong>, avec la progression par zone.</li>
+        <li><strong>Guilde</strong> : la liste des membres, et la fiche de chacun en lecture seule.</li>
+        <li><strong>Guides</strong> : des liens vers le lore et les guides de Forever (Wowhead, warcraft.wiki.gg).</li>
+        <li>Plusieurs personnages, et une appli qui s'installe et marche aussi sans connexion.</li>
+      </ul>
+    </section>
+
+
+    <section class="settings-section">
+      <h3>D'où viennent les infos</h3>
+      <ul class="about-list">
+        <li>Les fiches viennent de l'<strong>API officielle de Battle.net</strong>, interrogée par un petit serveur, le relais. Ce sont les mêmes infos publiques que sur l'Armurerie.</li>
+        <li>Les sacs, l'or et les objectifs de quête viennent de l'<strong>addon</strong>, seulement si vous l'installez et reliez votre téléphone.</li>
+        <li>Vos réglages et les infos affichées restent <strong>sur cet appareil</strong>.</li>
+        <li>Le relais retient les noms des personnages déjà trouvés (pour proposer des noms pendant la saisie) et garde les données de l'addon au plus 90 jours. Votre adresse IP sert seulement à limiter le nombre de demandes, pendant quelques minutes.</li>
+        <li>Pas de compte, pas de publicité, pas de mesure d'audience.</li>
+      </ul>
+    </section>
+
+    <section class="settings-section">
+      <p class="muted small">World of Warcraft et Battle.net sont des marques de Blizzard Entertainment. Forever Companion n'est ni affilié ni approuvé par Blizzard. Les images des personnages et des objets viennent de Blizzard.</p>
+    </section>
+
+    <div class="dialog-actions sticky-actions about-actions">
+      <button id="about-close" class="btn btn-primary" type="button">Fermer</button>
     </div>
   </dialog>
 

@@ -1898,6 +1898,20 @@ function setupWelcome() {
   if (defaultRelay) showStep("start");
 }
 
+/*
+  Fenêtre « À propos ». Plusieurs boutons l'ouvrent (barre du haut, accueil,
+  bas de la fiche, réglages) : ils portent tous l'attribut data-about, on
+  les trouve donc d'un coup avec querySelectorAll("[data-about]").
+  Ouverte depuis les réglages, elle s'empile par-dessus : en la fermant,
+  on retrouve les réglages tels quels.
+*/
+function setupAbout() {
+  const dialog = $("about-dialog");
+  document.querySelectorAll("[data-about]").forEach((btn) =>
+    btn.addEventListener("click", () => dialog.showModal()));
+  $("about-close").addEventListener("click", () => dialog.close());
+}
+
 /* ======================================================================
    Réglages
    <dialog> est un élément HTML natif de fenêtre modale : showModal()
@@ -2287,6 +2301,7 @@ function setupUi() {
   $("demo-remove-2").addEventListener("click", () => { $("settings-dialog").close(); removeDemo(); });
   setupRevealButtons();
   setupWelcome();
+  setupAbout();
 
   // Infobulles des objets et des talents (voir setupTips).
   setupTips();

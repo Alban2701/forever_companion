@@ -6,6 +6,8 @@ téléphone ou votre ordinateur : fiche avec le rendu du perso et son
 installer pour commencer, aucun terminal, aucun compte à créer.
 
 > Appli non officielle, sans lien avec Blizzard Entertainment.
+> Elle a été principalement générée par une IA (Claude, d'Anthropic) :
+> voir la fenêtre **À propos** (bouton ⓘ en haut de l'appli).
 
 ## Sommaire
 
@@ -235,3 +237,4 @@ le relais de l'appli, jamais ailleurs.
 | « Ce relais est privé » | Le relais utilisé demande un code d'accès : demandez-le à la personne qui le gère. |
 | Code de jumelage vu par quelqu'un | `/fc nouveau-code` en jeu, `/reload`, puis entrez le nouveau code sur vos appareils. |
 | L'appli ne s'est pas mise à jour après une nouvelle version | Fermez-la complètement puis rouvrez-la. |
+| Qui a fait cette appli ? D'où viennent les infos ? | Bouton ⓘ **À propos** en haut de l'appli : ce qu'elle fait, ce qui est gardé et où, et le fait qu'elle a été écrite en grande partie par une IA. |

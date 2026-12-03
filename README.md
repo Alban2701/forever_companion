@@ -8,6 +8,7 @@ des talents, les métiers, quêtes, réputations, hauts faits et la guilde.
 **Ouvrir l'appli : <https://alban2701.github.io/forever_companion/>**
 
 > Projet non officiel, sans lien avec Blizzard Entertainment. Aucun logo ni élément graphique du jeu n'est embarqué (les images affichées viennent de l'API officielle).
+> Code, textes et documentation ont été principalement générés par une IA (Claude, d'Anthropic), sous la direction de l'auteur du projet. L'appli le dit aussi dans sa fenêtre « À propos ».
 > L'addon n'automatise aucune action, ne lit ni la mémoire ni l'écran, et ne contourne aucune restriction (combat, rechargement de l'interface).
 
 ## Quelle documentation lire ?
