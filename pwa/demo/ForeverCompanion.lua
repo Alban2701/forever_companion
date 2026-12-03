@@ -1,6 +1,6 @@
 
 ForeverCompanionDB = {
-	["addonVersion"] = "0.1.0",
+	["addonVersion"] = "0.3.0",
 	["characters"] = {
 		["Grokzug-Sombrelune"] = {
 			["bags"] = {
@@ -80,6 +80,14 @@ ForeverCompanionDB = {
 					}, -- [8]
 				},
 			},
+			["completedQuests"] = {
+				["count"] = 3,
+				["ids"] = {
+					783, -- [1]
+					790, -- [2]
+					4641, -- [3]
+				},
+			},
 			["equipment"] = {
 				{
 					["id"] = 6378,
@@ -131,8 +139,8 @@ ForeverCompanionDB = {
 				}, -- [6]
 			},
 			["exportReason"] = "logout",
-			["exportedAt"] = 1796031659,
-			["exportedAtText"] = "2026-11-30 09:40:59",
+			["exportedAt"] = 1796305516,
+			["exportedAtText"] = "2026-12-03 13:45:16",
 			["identity"] = {
 				["class"] = "Démoniste",
 				["classFile"] = "WARLOCK",
@@ -174,6 +182,14 @@ ForeverCompanionDB = {
 					["rank"] = 30,
 					["secondary"] = true,
 				}, -- [3]
+			},
+			["questTimes"] = {
+				[4641] = {
+					["turnedIn"] = 1796305516,
+				},
+				[870] = {
+					["accepted"] = 1796305516,
+				},
 			},
 			["quests"] = {
 				{
@@ -257,10 +273,10 @@ ForeverCompanionDB = {
 							["name"] = "Potion de mana mineure",
 						}, -- [3]
 					},
-					["scannedAt"] = 1796031659,
+					["scannedAt"] = 1796305516,
 				},
 			},
-			["serverTime"] = 1796031659,
+			["serverTime"] = 1796305516,
 			["skills"] = {
 				{
 					["category"] = "Métiers",
@@ -345,4 +361,51 @@ ForeverCompanionDB = {
 	},
 	["formatVersion"] = 1,
 	["lastCharacter"] = "Grokzug-Sombrelune",
+	["pairCode"] = "DHYX-NR6M-296T",
+	["questBook"] = {
+		[4641] = {
+			["factions"] = {
+				["Horde"] = true,
+			},
+			["finish"] = {
+				["mapId"] = 1413,
+				["npc"] = "Thrall",
+				["npcId"] = 4949,
+				["npcKind"] = "Creature",
+				["subZone"] = "La Croisée",
+				["x"] = 52.4,
+				["y"] = 30.1,
+				["zone"] = "Les Tarides",
+			},
+			["title"] = "Votre place dans le monde",
+		},
+		[870] = {
+			["factions"] = {
+				["Horde"] = true,
+			},
+			["level"] = 15,
+			["start"] = {
+				["mapId"] = 1413,
+				["npc"] = "Grunt Zog",
+				["npcId"] = 3139,
+				["npcKind"] = "Creature",
+				["subZone"] = "La Croisée",
+				["x"] = 52.4,
+				["y"] = 30.1,
+				["zone"] = "Les Tarides",
+			},
+			["title"] = "Plumes de harpie",
+			["zone"] = "Les Tarides",
+		},
+		[871] = {
+			["level"] = 14,
+			["title"] = "Le chef de la Croisée",
+			["zone"] = "Les Tarides",
+		},
+		[872] = {
+			["level"] = 12,
+			["title"] = "Écailles de scorpide",
+			["zone"] = "Durotar",
+		},
+	},
 }

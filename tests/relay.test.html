@@ -92,7 +92,7 @@
       },
       "/reputations": { reputations: [{ faction: { name: "Hurlevent" }, standing: { name: "Amical", value: 1200, max: 6000, tier: 4 } }] },
       "/quests": { in_progress: [{ id: 33, name: "Les loups de la forêt" }] },
-      "/quests/completed": { quests: [{ id: 7 }, { id: 8 }, { id: 9 }] },
+      "/quests/completed": { quests: [{ id: 7, name: "Les loups" }, { id: 8 }, { id: 9 }] },
       "/achievements": { total_points: 120, total_quantity: 2, achievements: [
         { id: 6, achievement: { name: "Niveau 10" }, completed_timestamp: NOW - 86400_000 },
         { id: 7, achievement: { name: "Niveau 20" }, completed_timestamp: NOW - 7200_000 },
@@ -238,7 +238,7 @@
       assertEqual(Object.keys(c.recipes), ["Minage", "Cuisine"]);
       assertEqual(c.reputations[0], { name: "Hurlevent", standing: "Amical", value: 1200, max: 6000, tier: 4 });
       assertEqual(c.quests, [{ id: 33, title: "Les loups de la forêt", state: "inProgress" }]);
-      assertEqual(c.completedQuests, { count: 3, ids: [7, 8, 9] });
+      assertEqual(c.completedQuests, { count: 3, ids: [7, 8, 9], names: { 7: "Les loups" } });
       assertEqual(c.achievements.recent.map((a) => a.name), ["Niveau 20", "Niveau 10"]);
       assertEqual(c.stats.find((s) => s.label === "Mana")?.value, "600");
       assertEqual(c.stats.find((s) => s.label === "Critique mêlée")?.value, "5.12 %");

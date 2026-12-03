@@ -460,7 +460,7 @@
     // Sections fournies uniquement par Battle.net.
     c.reputations = api.reputations ?? [];
     c.achievements = api.achievements ?? null;
-    c.completedQuests = api.completedQuests ?? null;
+    c.completedQuests = mergeCompleted(addonChar?.completedQuests, api.completedQuests);
     c.stats = api.stats ?? [];
     c.media = api.media ?? {};
     for (const s of ["reputations", "achievements", "stats"]) sources[s] = { from: "battlenet", at: bTime };
@@ -471,6 +471,89 @@
   // Retire les champs null/undefined, pour ne pas écraser une valeur de l'addon.
   function withoutNulls(obj) {
     return Object.fromEntries(Object.entries(obj ?? {}).filter(([, v]) => v != null));
+  }
+
+  /*
+    Quêtes terminées : l'addon (à jour dès la dernière partie, même avant
+    le niveau 10) et Battle.net (à jour sans lancer le jeu) donnent chacun
+    une liste d'ID. Une quête rendue le reste pour toujours : on garde donc
+    l'union des deux. new Set(...) supprime les doublons.
+  */
+  function mergeCompleted(fromAddon, fromApi) {
+    const ids = [...(fromAddon?.ids ?? []), ...(fromApi?.ids ?? [])].filter((id) => typeof id === "number");
+    if (!fromAddon && !fromApi) return null;
+    const unique = [...new Set(ids)].sort((a, b) => a - b);
+    // Ancien relais sans liste d'ID : on garde au moins le plus grand total connu.
+    return {
+      count: Math.max(unique.length, fromAddon?.count ?? 0, fromApi?.count ?? 0),
+      ids: unique,
+      names: { ...(fromApi?.names ?? {}) }, // titres donnés par Battle.net (l'addon n'en a pas)
+    };
+  }
+
+  /*
+    Progression par zone, pour l'onglet Quêtes.
+    - character : le perso fusionné (completedQuests, quests, questTimes, identity)
+    - book      : ForeverCompanionDB.questBook, le carnet commun aux persos
+                  ({ "870": { title, zone, start, finish, factions } })
+    Renvoie une liste de zones :
+      { zone, done: [{ id, title, turnedIn }], todo: [{ id, title, level, start }] }
+    "todo" = quêtes repérées dans cette zone (par ce perso ou un autre de la
+    même faction) mais ni terminées, ni dans le journal actuel.
+    La zone actuelle du perso vient en premier, "Zone inconnue" en dernier.
+  */
+  const UNKNOWN_ZONE = "Zone inconnue";
+
+  function questProgress(character, book) {
+    const entries = book && typeof book === "object" ? book : {};
+    const info = (id) => entries[id] ?? entries[String(id)] ?? null;
+    const zoneOf = (e) => e?.zone ?? e?.start?.zone ?? e?.finish?.zone ?? UNKNOWN_ZONE;
+    // Une table Lua peut arriver en objet JS : Object.values la remet en liste.
+    const list = (v) => (Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : []);
+    const doneIds = new Set(list(character?.completedQuests?.ids));
+    const names = character?.completedQuests?.names ?? {};
+    const times = character?.questTimes ?? {};
+    const inLog = new Set(list(character?.quests).map((q) => q?.id));
+    const faction = character?.identity?.faction;
+
+    const zones = new Map();
+    const zone = (name) => {
+      if (!zones.has(name)) zones.set(name, { zone: name, done: [], todo: [] });
+      return zones.get(name);
+    };
+
+    for (const id of doneIds) {
+      const e = info(id);
+      zone(zoneOf(e)).done.push({
+        id,
+        title: e?.title ?? names[id] ?? `Quête ${id}`,
+        turnedIn: (times[id] ?? times[String(id)])?.turnedIn ?? null,
+      });
+    }
+    for (const [key, e] of Object.entries(entries)) {
+      const id = Number(key);
+      if (doneIds.has(id) || inLog.has(id) || !e?.start) continue;
+      // Quête vue seulement par l'autre faction : pas pour ce perso.
+      if (faction && e.factions && Object.keys(e.factions).length && !e.factions[faction]) continue;
+      zone(zoneOf(e)).todo.push({ id, title: e.title ?? `Quête ${id}`, level: e.level ?? null, start: e.start });
+    }
+
+    // Tri : rendues les plus récentes d'abord (sans date : par titre),
+    // à faire par niveau croissant.
+    for (const z of zones.values()) {
+      z.done.sort((a, b) => (b.turnedIn ?? 0) - (a.turnedIn ?? 0) || a.title.localeCompare(b.title, "fr"));
+      z.todo.sort((a, b) => (a.level ?? 0) - (b.level ?? 0) || a.title.localeCompare(b.title, "fr"));
+    }
+    const here = character?.identity?.zone?.zone;
+    const rank = (z) => (z.zone === here ? 0 : z.zone === UNKNOWN_ZONE ? 2 : 1);
+    return [...zones.values()].sort((a, b) =>
+      rank(a) - rank(b) || (b.done.length + b.todo.length) - (a.done.length + a.todo.length) || a.zone.localeCompare(b.zone, "fr"));
+  }
+
+  // Les dernières quêtes rendues, toutes zones confondues.
+  function recentTurnIns(progress, max = 5) {
+    return progress.flatMap((z) => z.done.filter((q) => q.turnedIn).map((q) => ({ ...q, zone: z.zone })))
+      .sort((a, b) => b.turnedIn - a.turnedIn).slice(0, max);
   }
 
   /*
@@ -510,6 +593,6 @@
     loadSettings, saveSettings, isConfigured, defaultRelayUrl, formatPairCode, hasAddonLink, normalizeRelayUrl, characterSlug, fullCharacterName, foldName, suggestNames, matchNames,
     buildSetupLink, parseSetupLink, explainError,
     checkRelay, fetchKnownCharacters, fetchAddon, fetchCharacter, fetchGuild, fetchIcons, syncAll,
-    findAddonKey, mergeCharacter, mergeQuests, timeAgo,
+    findAddonKey, mergeCharacter, mergeQuests, mergeCompleted, questProgress, recentTurnIns, UNKNOWN_ZONE, timeAgo,
   };
 })();

@@ -554,10 +554,16 @@ function simplifyQuests(q) {
   return arr(q?.in_progress).map((x) => ({ id: x.id, title: nameOf(x) ?? `Quête ${x.id}`, state: "inProgress" }));
 }
 
-// Pour la future aide aux quêtes (partie 3) on garde tous les ID terminés.
+// Toutes les quêtes terminées : leurs ID, et leur nom quand Battle.net le
+// donne (names[id] = "Titre"), pour l'onglet Quêtes de l'appli.
 function simplifyCompleted(q) {
-  const ids = arr(q?.quests).map((x) => x.id).filter((id) => typeof id === "number");
-  return { count: ids.length, ids };
+  const list = arr(q?.quests).filter((x) => typeof x?.id === "number");
+  const names = {};
+  for (const x of list) {
+    const name = nameOf(x);
+    if (name) names[x.id] = name;
+  }
+  return { count: list.length, ids: list.map((x) => x.id), names };
 }
 
 function simplifyAchievements(a) {

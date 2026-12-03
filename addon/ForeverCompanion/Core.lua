@@ -19,8 +19,9 @@
   Structure de ForeverCompanionDB (formatVersion = 1) :
   ForeverCompanionDB = {
     formatVersion = 1,
-    addonVersion  = "0.2.0",
+    addonVersion  = "0.3.0",
     pairCode = "K7QM-3XZD-P9HW",           -- code de jumelage (voir plus bas)
+    questBook = { [33] = { title, level, zone, start = {...}, finish = {...} } }, -- carnet de quêtes
     characters = {
       ["Nom-Royaume"] = {
         exportedAt = 1764495198,            -- horodatage Unix (secondes)
@@ -33,6 +34,8 @@
         skills = { ... }, professions = { ... },
         recipes = { ["Alchimie"] = { rank, maxRank, scannedAt, recipes = {...} } },
         quests = { { id, title, level, zone, state, objectives = {...} }, ... },
+        completedQuests = { count = 123, ids = { 33, 40, ... } }, -- toutes les quêtes rendues
+        questTimes = { [33] = { accepted = 1764490000, turnedIn = 1764495000 }, ... },
       },
     },
   }
@@ -43,7 +46,7 @@ local C = ns.Collectors
 local api, safe = ns.api, ns.safe
 
 local FORMAT_VERSION = 1
-local ADDON_VERSION = "0.2.0"
+local ADDON_VERSION = "0.3.0"
 local THROTTLE_SECONDS = 5 -- délai minimal entre deux exports automatiques
 
 local PREFIX = "|cff9ad94a[Forever Companion]|r "
@@ -107,8 +110,8 @@ local function initDB()
 end
 
 -- Lance un collecteur sans risque : s'il plante, on garde l'ancienne valeur.
-local function collect(fn, previous)
-  local ok, a, b = pcall(fn)
+local function collect(fn, previous, ...)
+  local ok, a, b = pcall(fn, ...)
   if ok then return a, b end
   ns.lastError = tostring(a)
   return previous
@@ -152,7 +155,10 @@ local function exportNow(reason)
   entry.skills = skills or old.skills
   entry.professions = professions or old.professions
   entry.quests = collect(C.Quests, old.quests)
+  entry.completedQuests = collect(C.CompletedQuests, old.completedQuests)
   entry.recipes = old.recipes or {} -- rempli seulement quand une fenêtre de métier est ouverte
+  entry.questTimes = old.questTimes -- dates de prise et de rendu (carnet de quêtes)
+  if ns.fillBookFromLog then pcall(ns.fillBookFromLog, entry.quests) end
 
   local now = time()
   entry.exportedAt = now
@@ -279,6 +285,157 @@ frame:SetScript("OnEvent", function(_, event, arg1)
 end)
 
 ---------------------------------------------------------------------------
+-- Carnet de quêtes
+-- Ni Battle.net ni le jeu ne disent OÙ se trouve une quête. L'addon le
+-- note donc lui-même, en jouant : quand une quête est proposée ou rendue,
+-- on retient le PNJ, la zone et les coordonnées du joueur.
+--
+-- ForeverCompanionDB.questBook est commun à tous les persos du compte :
+-- une quête faite par un perso est ainsi "repérée" pour les autres.
+--   questBook[questID] = {
+--     title, level, zone,                       -- zone = rubrique du journal
+--     factions = { Horde = true },              -- qui a vu la quête
+--     start  = { npc, npcId, zone, subZone, mapId, x, y },  -- donneur
+--     finish = { npc, npcId, zone, subZone, mapId, x, y },  -- PNJ de rendu
+--   }
+-- Et pour chaque perso, les dates (horodatage Unix) :
+--   characters[clé].questTimes[questID] = { accepted = ..., turnedIn = ... }
+---------------------------------------------------------------------------
+
+local DIALOG_MAX_AGE = 120 -- secondes : au-delà, la fenêtre du PNJ est trop ancienne
+
+local function bookEntry(questId)
+  local db = initDB()
+  if type(db.questBook) ~= "table" then db.questBook = {} end
+  local e = db.questBook[questId]
+  if type(e) ~= "table" then e = {}; db.questBook[questId] = e end
+  return e
+end
+
+local function questTimes(questId)
+  local key = charKey()
+  if not key then return nil end
+  local db = initDB()
+  local entry = db.characters[key]
+  if type(entry) ~= "table" then entry = {}; db.characters[key] = entry end
+  if type(entry.questTimes) ~= "table" then entry.questTimes = {} end
+  local t = entry.questTimes[questId]
+  if type(t) ~= "table" then t = {}; entry.questTimes[questId] = t end
+  return t
+end
+
+-- Lieu = PNJ + position du joueur (il est à côté du PNJ en lui parlant).
+local function placeNow()
+  local place = collect(C.Position) or {}
+  local npc = collect(C.Npc, nil, "npc")
+  if npc then place.npc, place.npcId, place.npcKind = npc.name, npc.id, npc.kind end
+  return place
+end
+
+-- Dernière fenêtre de quête ouverte (proposition ou rendu), en attendant
+-- de savoir si le joueur accepte ou rend vraiment la quête.
+local lastDialog = nil
+
+local function rememberDialog(kind)
+  local questId, title = collect(C.DialogQuest)
+  if not questId or questId == 0 then return end
+  lastDialog = { kind = kind, questId = questId, title = title, place = placeNow(), at = time() }
+end
+
+-- Lieu de la fenêtre si elle concerne cette quête et est récente,
+-- sinon position actuelle (quête partagée par un membre du groupe...).
+local function placeFor(questId, kind)
+  local d = lastDialog
+  if d and d.questId == questId and d.kind == kind and time() - d.at <= DIALOG_MAX_AGE then
+    return d.place, d.title
+  end
+  local place = collect(C.Position) or {}
+  return place, nil
+end
+
+-- Complète le carnet avec les infos du journal (titre, niveau, rubrique).
+local function fillFromLog(questId)
+  for _, q in ipairs(collect(C.Quests) or {}) do
+    if q.id == questId then
+      local e = bookEntry(questId)
+      e.title = q.title or e.title
+      e.level = q.level or e.level
+      e.zone = q.zone or e.zone
+      return
+    end
+  end
+end
+
+-- Faction du perso qui a vu la quête : l'appli ne proposera pas à un perso
+-- Alliance une quête repérée par un perso Horde.
+local function markFaction(e)
+  local faction, factionLocal = safe(api("UnitFactionGroup"), "player")
+  faction = factionLocal or faction
+  if not faction then return end
+  if type(e.factions) ~= "table" then e.factions = {} end
+  e.factions[faction] = true
+end
+
+local function onQuestAccepted(questId)
+  local e = bookEntry(questId)
+  local place, title = placeFor(questId, "detail")
+  e.start = place
+  e.title = e.title or title
+  markFaction(e)
+  fillFromLog(questId)
+  local t = questTimes(questId)
+  if t then t.accepted = time() end
+end
+
+local function onQuestTurnedIn(questId)
+  local e = bookEntry(questId)
+  local place, title = placeFor(questId, "complete")
+  e.finish = place
+  e.title = e.title or title
+  markFaction(e)
+  local t = questTimes(questId)
+  if t then t.turnedIn = time() end
+  scheduleExport() -- met aussi à jour la liste des quêtes terminées
+end
+
+-- Remplit le carnet avec les quêtes déjà présentes dans le journal (prises
+-- avant l'installation de l'addon) : titre, niveau et zone, sans donneur.
+function ns.fillBookFromLog(quests)
+  for _, q in ipairs(quests or {}) do
+    if q.id then
+      local e = bookEntry(q.id)
+      e.title = e.title or q.title
+      e.level = e.level or q.level
+      e.zone = e.zone or q.zone
+    end
+  end
+end
+
+local questFrame = CreateFrame("Frame")
+for _, e in ipairs({ "QUEST_DETAIL", "QUEST_COMPLETE", "QUEST_ACCEPTED", "QUEST_TURNED_IN" }) do
+  pcall(questFrame.RegisterEvent, questFrame, e)
+end
+
+-- a1 et a2 : les deux premiers arguments de l'événement.
+questFrame:SetScript("OnEvent", function(_, event, a1, a2)
+  -- pcall : un souci dans le carnet ne doit jamais gêner le reste de l'addon.
+  local ok, err = pcall(function()
+    if event == "QUEST_DETAIL" then
+      rememberDialog("detail")
+    elseif event == "QUEST_COMPLETE" then
+      rememberDialog("complete")
+    elseif event == "QUEST_ACCEPTED" then
+      -- Classic : (index dans le journal, questID) ; récent : (questID).
+      local questId = type(a2) == "number" and a2 or a1
+      if type(questId) == "number" and questId > 0 then onQuestAccepted(questId) end
+    elseif event == "QUEST_TURNED_IN" then
+      if type(a1) == "number" and a1 > 0 then onQuestTurnedIn(a1) end
+    end
+  end)
+  if not ok then ns.lastError = tostring(err) end
+end)
+
+---------------------------------------------------------------------------
 -- Commandes /fc et /fcompanion
 ---------------------------------------------------------------------------
 
@@ -332,7 +489,8 @@ SlashCmdList["FCOMPANION"] = function(msg)
     local entry = ForeverCompanionDB.characters[charKey()]
     local bags = entry.bags and entry.bags.items and #entry.bags.items or 0
     local quests = entry.quests and #entry.quests or 0
-    say(("Export effectué (%d objets distincts, %d quêtes)."):format(bags, quests))
+    local done = entry.completedQuests and entry.completedQuests.count or 0
+    say(("Export effectué (%d objets distincts, %d quêtes en cours, %d terminées)."):format(bags, quests, done))
     say("Le fichier sera écrit sur le disque à la déconnexion ou après un /reload.")
   elseif inCombat() then
     say("En combat : l'export sera fait à la fin du combat.")

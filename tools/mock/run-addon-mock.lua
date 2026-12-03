@@ -27,7 +27,6 @@ TRADE_SKILLS = "Métiers"
 SECONDARY_SKILLS = "Compétences secondaires"
 NUM_BAG_SLOTS = 4
 
-function UnitName() return "Grokzug", nil end
 function GetRealmName() return "Sombrelune" end
 function UnitLevel() return 16 end
 function UnitRace() return "Orc", "Orc", 2 end
@@ -50,7 +49,22 @@ time, date = os.time, os.date -- globales fournies par WoW
 C_Map = {
   GetBestMapForUnit = function() return 1413 end,
   GetMapInfo = function() return { name = "Les Tarides" } end,
+  -- Objet "Vector2D" : x, y entre 0 et 1.
+  GetPlayerMapPosition = function() return { GetXY = function() return 0.5244, 0.3012 end } end,
 }
+
+-- PNJ en face du joueur et fenêtre de quête ouverte (modifiés par le scénario).
+local talkingTo, dialogQuest = nil, nil
+function UnitName(unit)
+  if unit == "npc" then return talkingTo and talkingTo.name end
+  return "Grokzug", nil
+end
+function UnitGUID(unit)
+  if unit == "npc" and talkingTo then return "Creature-0-4170-1-12-" .. talkingTo.id .. "-0000ABCDEF" end
+  return nil
+end
+function GetQuestID() return dialogQuest and dialogQuest.id or 0 end
+function GetTitleText() return dialogQuest and dialogQuest.title end
 
 -- Talents (forme Classic Era : name, icon, pointsSpent, fileName)
 local TREES = {
@@ -135,6 +149,8 @@ function GetQuestLogTitle(i)
   local q = QUESTS[i]
   return q[1], q[2] or 0, 0, q[3] and 1 or nil, nil, q[4], 0, q[5]
 end
+-- Quêtes déjà rendues : format Classic, les ID sont les clés.
+function GetQuestsCompleted() return { [783] = true, [4641] = true, [790] = true } end
 function GetNumQuestLeaderBoards(i) return QUESTS[i][6] and #QUESTS[i][6] or 0 end
 function GetQuestLogLeaderBoard(j, i)
   local o = QUESTS[i][6][j]
@@ -201,7 +217,32 @@ assert(type(code) == "string" and code:match("^%w%w%w%w%-%w%w%w%w%-%w%w%w%w$"), 
 SlashCmdList.FCOMPANION("code")
 SlashCmdList.FCOMPANION("nouveau-code")
 assert(ForeverCompanionDB.pairCode ~= code, "/fc nouveau-code devrait changer le code")
+-- Carnet de quêtes : on prend "Plumes de harpie" auprès d'un PNJ...
+talkingTo, dialogQuest = { name = "Grunt Zog", id = 3139 }, { id = 870, title = "Plumes de harpie" }
+fire("QUEST_DETAIL")
+fire("QUEST_ACCEPTED", 2, 870) -- forme Classic : (index, questID)
+-- ...puis on rend une quête qui n'était pas encore dans le carnet.
+talkingTo, dialogQuest = { name = "Thrall", id = 4949 }, { id = 4641, title = "Votre place dans le monde" }
+fire("QUEST_COMPLETE")
+fire("QUEST_TURNED_IN", 4641, 100, 0)
+talkingTo, dialogQuest = nil, nil
+runTimers()
 fire("PLAYER_LOGOUT")
+
+local book = ForeverCompanionDB.questBook
+assert(book and book[870] and book[870].start.npc == "Grunt Zog", "donneur absent du carnet")
+assert(book[870].start.npcId == 3139 and book[870].start.x == 52.4, "numéro du PNJ ou coordonnées faux")
+assert(book[870].zone == "Les Tarides" and book[870].level == 15, "zone ou niveau du journal absents")
+assert(book[870].factions and book[870].factions.Horde, "faction absente du carnet")
+assert(book[4641].title == "Votre place dans le monde" and book[4641].finish.npc == "Thrall", "rendu absent du carnet")
+assert(book[872] and book[872].title == "Écailles de scorpide", "quête déjà dans le journal absente du carnet")
+local times = ForeverCompanionDB.characters[ForeverCompanionDB.lastCharacter].questTimes
+assert(times[870].accepted and times[4641].turnedIn, "dates de prise ou de rendu absentes")
+
+-- Quêtes terminées : triées, avec leur nombre.
+local doneQ = ForeverCompanionDB.characters[ForeverCompanionDB.lastCharacter].completedQuests
+assert(doneQ and doneQ.count == 3, "quêtes terminées absentes")
+assert(doneQ.ids[1] == 783 and doneQ.ids[2] == 790 and doneQ.ids[3] == 4641, "quêtes terminées mal triées")
 
 for _, m in ipairs(chat) do print((m:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
 

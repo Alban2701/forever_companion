@@ -123,6 +123,41 @@
       assertEqual(q[1].id, 50);
     });
 
+    test("quêtes terminées : union de l'addon et de Battle.net, titres gardés", () => {
+      const m = S.mergeCompleted({ count: 3, ids: [3, 4, 5] }, { count: 3, ids: [1, 2, 3], names: { 1: "Un" } });
+      assertEqual(m.ids, [1, 2, 3, 4, 5]);
+      assertEqual(m.count, 5);
+      assertEqual(m.names[1], "Un");
+      assertEqual(S.mergeCompleted(null, null), null);
+      // Fusion complète : la liste de l'addon s'ajoute même si Battle.net gagne.
+      const { character: c } = S.mergeCharacter({ ...addonChar(1000), completedQuests: { count: 1, ids: [99] } }, api(5000));
+      assertEqual(c.completedQuests.ids, [1, 2, 3, 99]);
+    });
+
+    test("progression par zone : faites, à faire, faction et zone actuelle d'abord", () => {
+      const book = {
+        "1": { title: "Loups", zone: "Elwynn" },
+        "2": { title: "Kobolds", zone: "Elwynn", start: { npc: "Marshal", zone: "Elwynn" }, factions: { Alliance: true } },
+        "3": { title: "Ours", level: 8, start: { npc: "Garde", zone: "Dun Morogh", x: 30.1, y: 70.2 }, factions: { Alliance: true } },
+        "4": { title: "Harpies", start: { npc: "Grunt", zone: "Les Tarides" }, factions: { Horde: true } },
+        "5": { title: "Dans le journal", zone: "Elwynn", start: { npc: "X", zone: "Elwynn" } },
+      };
+      const c = {
+        identity: { faction: "Alliance", zone: { zone: "Dun Morogh" } },
+        completedQuests: { ids: [1, 7], names: { 7: "Ancienne" } },
+        questTimes: { 1: { turnedIn: 500 } },
+        quests: [{ id: 5 }],
+      };
+      const p = S.questProgress(c, book);
+      assertEqual(p.map((z) => z.zone), ["Dun Morogh", "Elwynn", "Zone inconnue"]);
+      assertEqual(p[0].todo.map((q) => q.title), ["Ours"]);
+      assertEqual(p[1].done, [{ id: 1, title: "Loups", turnedIn: 500 }]);
+      assertEqual(p[1].todo.map((q) => q.id), [2], "la quête du journal et celle de la Horde sont exclues");
+      assertEqual(p[2].done[0].title, "Ancienne", "titre Battle.net pour une quête absente du carnet");
+      assertEqual(S.recentTurnIns(p).map((q) => q.zone), ["Elwynn"]);
+      assertEqual(S.questProgress({}, null), []);
+    });
+
     test("findAddonKey retrouve le personnage par son nom", () => {
       const db = { characters: { "Brêle Étendard-Forever": { identity: { name: "Brêle Étendard" } }, "Autre-Forever": {} } };
       assertEqual(S.findAddonKey(db, api(1)), "Brêle Étendard-Forever");

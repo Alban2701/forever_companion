@@ -1077,12 +1077,14 @@ function levelClass(questLevel, playerLevel) {
 
 function renderQuests(c) {
   const quests = asArray(c.quests);
-  const done = c.completedQuests?.count
-    ? el("p", { class: "muted small", text: `Quêtes terminées depuis le début : ${c.completedQuests.count}` }) : null;
-  if (!quests.length) return fill("quests", sourceLine("quests"), el("p", { class: "empty", text: "Journal de quêtes vide ou non exporté." }), done);
   const playerLevel = c.identity?.level;
+  const nodes = [sourceLine("quests")];
+  if (c.completedQuests?.count) {
+    nodes.push(el("p", { class: "muted small", text: `Quêtes terminées depuis le début : ${c.completedQuests.count}` }));
+  }
 
-  // Regroupe les quêtes par zone (en-tête du journal).
+  // 1) Journal actuel, regroupé par zone (en-tête du journal).
+  if (!quests.length) nodes.push(el("p", { class: "empty", text: "Journal de quêtes vide ou non exporté." }));
   const groups = new Map();
   for (const q of quests) {
     const zone = q.zone ?? "Divers";
@@ -1093,8 +1095,8 @@ function renderQuests(c) {
   const badge = (s) => s === "complete" ? el("span", { class: "badge done", text: "terminée" })
     : s === "failed" ? el("span", { class: "badge failed", text: "échouée" })
     : el("span", { class: "badge progress", text: "en cours" });
+  const lvl = (level) => level != null ? el("span", { class: `lvl ${levelClass(level, playerLevel)}`, text: `[${level}]` }) : null;
 
-  const nodes = [sourceLine("quests"), done];
   if (quests.some((q) => q.stale)) {
     nodes.push(el("p", { class: "muted small", text: "Liste à jour (Battle.net). Les objectifs viennent du dernier export de l'addon et peuvent dater un peu." }));
   }
@@ -1103,8 +1105,7 @@ function renderQuests(c) {
     for (const q of list) {
       const objectives = asArray(q.objectives);
       nodes.push(el("div", { class: "quest" },
-        el("div", { class: "quest-head" },
-          q.level != null ? el("span", { class: `lvl ${levelClass(q.level, playerLevel)}`, text: `[${q.level}]` }) : null,
+        el("div", { class: "quest-head" }, lvl(q.level),
           questLink(q.title), // lien vers Wowhead (guides.js)
           badge(q.state)),
         objectives.length ? el("ul", { class: "objectives" }, objectives.map((o) =>
@@ -1112,7 +1113,66 @@ function renderQuests(c) {
       ));
     }
   }
+
+  // 2) Progression : quêtes rendues et repérées, zone par zone, grâce au
+  //    carnet de quêtes de l'addon (commun à tous les persos du compte).
+  nodes.push(...renderQuestProgress(c, lvl));
   fill("quests", nodes);
+}
+
+// "Grunt Zog, La Croisée (52.4, 30.1)" : où trouver le donneur d'une quête.
+function placeText(p) {
+  if (!p) return "";
+  const where = [p.subZone || p.zone, p.x != null && p.y != null ? `(${p.x}, ${p.y})` : null].filter(Boolean).join(" ");
+  return [p.npc, where].filter(Boolean).join(", ");
+}
+
+const MAX_DONE_SHOWN = 40; // au-delà, la liste d'une zone se replie sur "et N autres"
+
+function renderQuestProgress(c, lvl) {
+  const book = state.db?.questBook;
+  const progress = Sync.questProgress(c, book);
+  const nodes = [el("h3", { text: "Progression par zone" })];
+  if (!progress.length) {
+    nodes.push(el("p", { class: "empty", text: "Rien encore : la liste des quêtes terminées arrive avec l'addon ou Battle.net (niveau 10 et plus)." }));
+    return nodes;
+  }
+  if (!book || !Object.keys(book).length) {
+    nodes.push(el("p", { class: "muted small", text: "Le carnet de quêtes se remplit en jeu, avec l'addon : chaque quête prise ou rendue y est notée avec son PNJ et sa zone." }));
+  }
+
+  // Les 5 dernières quêtes rendues : "où j'en suis" en un coup d'œil.
+  const recent = Sync.recentTurnIns(progress);
+  if (recent.length) {
+    nodes.push(el("p", { class: "muted small", text: "Dernières quêtes rendues :" }));
+    nodes.push(el("ul", { class: "list" }, recent.map((q) =>
+      el("li", {}, el("span", { text: `${q.title} (${q.zone})` }), el("span", { class: "qty", text: Sync.timeAgo(q.turnedIn) })))));
+  }
+
+  const here = c.identity?.zone?.zone;
+  for (const z of progress) {
+    const counts = [`${z.done.length} faite${z.done.length > 1 ? "s" : ""}`];
+    if (z.todo.length) counts.push(`${z.todo.length} à faire`);
+    const body = [];
+    if (z.todo.length) {
+      body.push(el("p", { class: "muted small", text: "Repérées (par ce perso ou un autre du compte), pas encore faites :" }));
+      for (const q of z.todo) {
+        body.push(el("div", { class: "quest" },
+          el("div", { class: "quest-head" }, lvl(q.level), questLink(q.title)),
+          q.start ? el("p", { class: "muted small", text: `Donneur : ${placeText(q.start)}` }) : null));
+      }
+    }
+    if (z.done.length) {
+      const shown = z.done.slice(0, MAX_DONE_SHOWN);
+      body.push(el("ul", { class: "objectives quest-done" }, shown.map((q) =>
+        el("li", { text: q.turnedIn ? `${q.title} (${Sync.timeAgo(q.turnedIn)})` : q.title }))));
+      if (z.done.length > shown.length) body.push(el("p", { class: "muted small", text: `et ${z.done.length - shown.length} autres` }));
+    }
+    // La zone où se trouve le perso est dépliée d'office.
+    nodes.push(el("details", z.zone === here ? { open: "" } : {},
+      el("summary", { text: `${z.zone} : ${counts.join(", ")}` }), ...body));
+  }
+  return nodes;
 }
 
 // Réputations (Battle.net uniquement), de la plus avancée à la moins avancée.

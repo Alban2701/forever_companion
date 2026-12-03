@@ -55,7 +55,7 @@ Les onglets en haut de la page :
 | **Fiche et équipement** | Niveau, race, classe, guilde, titre, niveau d'objet, talents. Au centre, le rendu du personnage ; autour, l'équipement disposé comme dans la fenêtre Personnage du jeu (bordure à la couleur de la qualité). |
 | **Inventaire** | Contenu des sacs, avec filtre par nom ou numéro d'objet. N'apparaît qu'avec l'addon (section 6). |
 | **Métiers** | Métiers, niveaux et recettes connues. |
-| **Quêtes** | Journal de quêtes ; avec l'addon, les zones, niveaux et objectifs en plus. Touchez le titre d'une quête pour la chercher sur Wowhead. |
+| **Quêtes** | Journal de quêtes, et progression par zone (quêtes rendues, quêtes repérées à faire). Avec l'addon : zones, niveaux, objectifs, donneurs et dates en plus. Touchez le titre d'une quête pour la chercher sur Wowhead. |
 | **Réputations** | Factions et niveau de réputation. |
 | **Hauts faits** | Points et derniers hauts faits obtenus. |
 | **Guilde** | Infos de la guilde et liste des membres (voir plus bas). |
@@ -111,6 +111,13 @@ Battle.net ne donne ni le contenu des sacs, ni l'or, ni la zone
 actuelle, ni les objectifs de quête. L'addon Forever Companion les lit
 dans le jeu, et un petit programme sur votre PC les envoie au téléphone.
 C'est **facultatif** : l'appli marche très bien sans.
+
+L'addon tient aussi un **carnet de quêtes** : chaque quête que vous prenez
+ou rendez y est notée avec le PNJ, la zone et les coordonnées. Le carnet
+est commun à tous vos persos : une quête faite par l'un apparaît « à
+faire » pour les autres de la même faction, avec l'endroit où la prendre.
+Il se remplit en jouant (les quêtes faites avant l'installation de l'addon
+restent rangées dans « Zone inconnue »).
 
 ### 6.1 Installer, en un double-clic
 

@@ -2,7 +2,7 @@
 ## Title: Forever Companion
 ## Notes: Exporte les infos du personnage (fiche, équipement, sacs, métiers, quêtes) dans les SavedVariables pour la PWA compagnon.
 ## Author: Alban
-## Version: 0.2.0
+## Version: 0.3.0
 ## SavedVariables: ForeverCompanionDB
 
 # ---------------------------------------------------------------------------

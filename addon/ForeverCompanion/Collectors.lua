@@ -412,3 +412,82 @@ function C.Quests()
   end
   return questsModern()
 end
+
+---------------------------------------------------------------------------
+-- Quêtes terminées (toutes, depuis la création du personnage)
+--
+-- Battle.net donne aussi cette liste, mais seulement à partir du niveau 10
+-- et après une déconnexion. Le jeu la connaît tout de suite : on la lit ici.
+-- Résultat : { count = 123, ids = { 33, 40, 52, ... } } (même forme que
+-- la section completedQuests renvoyée par le relais).
+---------------------------------------------------------------------------
+
+function C.CompletedQuests()
+  local ids = {}
+  -- 1) API moderne : renvoie directement un tableau d'ID.
+  local list = safe(api("C_QuestLog", "GetAllCompletedQuestIDs"))
+  if type(list) == "table" then
+    for _, id in ipairs(list) do
+      if type(id) == "number" then table.insert(ids, id) end
+    end
+  else
+    -- 2) API Classic : GetQuestsCompleted() renvoie une table
+    --    { [questID] = true, ... } (les ID sont les clés, pas les valeurs).
+    local set = safe(api("GetQuestsCompleted"))
+    if type(set) ~= "table" then return nil end -- aucune des deux API : on garde l'ancien export
+    for id, done in pairs(set) do
+      if type(id) == "number" and done then table.insert(ids, id) end
+    end
+  end
+  table.sort(ids) -- ordre stable : le fichier ne change que si la liste change
+  return { count = #ids, ids = ids }
+end
+
+---------------------------------------------------------------------------
+-- Carnet de quêtes : lectures utilisées au moment où l'on prend ou rend
+-- une quête (les événements sont gérés dans Core.lua).
+---------------------------------------------------------------------------
+
+-- Position du joueur : zone, sous-zone, carte et coordonnées en % (comme
+-- sur la carte du monde, 0 à 100, une décimale). Les coordonnées sont nil
+-- dans les donjons, où le jeu ne les donne pas.
+function C.Position()
+  local mapId = safe(api("C_Map", "GetBestMapForUnit"), "player")
+  local x, y
+  if mapId then
+    local pos = safe(api("C_Map", "GetPlayerMapPosition"), mapId, "player")
+    -- pos est un objet "Vector2D" : sa méthode GetXY renvoie x et y (0 à 1).
+    if type(pos) == "table" and type(pos.GetXY) == "function" then
+      local ok, px, py = pcall(pos.GetXY, pos)
+      if ok and type(px) == "number" and type(py) == "number" and (px > 0 or py > 0) then
+        x, y = math.floor(px * 1000 + 0.5) / 10, math.floor(py * 1000 + 0.5) / 10
+      end
+    end
+  end
+  return {
+    zone = safe(api("GetRealZoneText")) or safe(api("GetZoneText")),
+    subZone = safe(api("GetSubZoneText")),
+    mapId = mapId, x = x, y = y,
+  }
+end
+
+-- PNJ (ou objet) avec qui le joueur parle : nom et numéro, tirés du GUID.
+-- Un GUID ressemble à "Creature-0-1234-1-56-3139-0000ABCDEF" : le 6e
+-- morceau (3139) est le numéro du PNJ, le 1er son genre.
+-- Renvoie nil si personne (quête lancée par un objet du sac, par exemple).
+function C.Npc(unit)
+  local name = safe(api("UnitName"), unit or "npc")
+  if not name or name == "" then return nil end
+  local guid = safe(api("UnitGUID"), unit or "npc")
+  local kind, npcId
+  if type(guid) == "string" then
+    kind, npcId = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
+  end
+  return { name = name, id = tonumber(npcId), kind = kind }
+end
+
+-- Quête affichée dans la fenêtre du PNJ (proposition ou rendu) :
+-- son numéro et son titre.
+function C.DialogQuest()
+  return safe(api("GetQuestID")), safe(api("GetTitleText"))
+end

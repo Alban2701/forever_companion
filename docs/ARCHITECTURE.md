@@ -77,8 +77,9 @@ Règles :
 classDiagram
   class ForeverCompanionDB {
     formatVersion: 1
-    addonVersion: "0.2.0"
+    addonVersion: "0.3.0"
     pairCode: "K7QM-3XZD-P9HW"
+    questBook: map questID
     lastCharacter: "Nom-Royaume"
     characters: map
   }
@@ -94,13 +95,27 @@ classDiagram
     professions[]
     recipes: map métier
     quests[]
+    completedQuests: count, ids[]
+    questTimes: map questID
   }
+  class BookEntry { title; level; zone; factions; start; finish }
   class Item { id; name; link; quality; count / slot }
   class Quest { id; title; level; zone; state; objectives[] }
   ForeverCompanionDB "1" --> "*" Character
   Character --> Item
   Character --> Quest
+  ForeverCompanionDB "1" --> "*" BookEntry
 ```
+
+**Carnet de quêtes** (`questBook`, commun aux persos du compte) : rempli
+par `Core.lua` aux événements `QUEST_DETAIL` / `QUEST_ACCEPTED` (donneur)
+et `QUEST_COMPLETE` / `QUEST_TURNED_IN` (PNJ de rendu). `start` et
+`finish` valent `{ npc, npcId, npcKind, zone, subZone, mapId, x, y }`
+(coordonnées en %, absentes en donjon). `questTimes[id]` garde, par perso,
+`accepted` et `turnedIn` (Unix). `completedQuests` vient de
+`C_QuestLog.GetAllCompletedQuestIDs` ou `GetQuestsCompleted` ; la PWA en
+fait l'union avec la liste Battle.net (`Sync.mergeCompleted`), puis
+`Sync.questProgress` range tout par zone.
 
 `state` d'une quête vaut `inProgress`, `complete` ou `failed`.
 Les quantités d'inventaire sont regroupées par ID d'objet (3 piles de
