@@ -190,6 +190,8 @@ a.ext::after { content: " ↗"; font-size: 0.75em; opacity: 0.7; } /* signale un
 
 /* ---------- Synchro (partie 2) ---------- */
 .btn-icon { min-width: 40px; padding-left: 0; padding-right: 0; font-size: 1.1rem; }
+/* Bascule de thème : une seule des deux icônes, selon le thème affiché (data-shows, posé par app.js) */
+#theme-btn[data-shows="sun"] .icon-moon, #theme-btn[data-shows="moon"] .icon-sun { display: none; }
 .btn:disabled { opacity: 0.6; cursor: progress; }
 .source { margin: -6px 0 8px; font-size: 0.75rem; color: var(--muted); }
 .source.battlenet::before { content: "● "; color: var(--q3); }

@@ -434,13 +434,47 @@ function setupThemeSelect() {
   select.value = saved;
   applyTheme(saved);
   // Le changement s'applique tout de suite (pas besoin d'« Enregistrer »).
-  select.addEventListener("change", () => {
-    applyTheme(select.value);
-    try {
-      if (select.value === "auto") localStorage.removeItem(THEME_KEY);
-      else localStorage.setItem(THEME_KEY, select.value);
-    } catch { /* sans importance : le thème vaut pour cette visite */ }
-  });
+  select.addEventListener("change", () => chooseTheme(select.value));
+  setupThemeToggle();
+}
+
+// Applique un thème, le mémorise sur cet appareil et met à jour
+// les deux commandes (liste des réglages et bouton de la barre du haut).
+function chooseTheme(theme) {
+  applyTheme(theme);
+  $("theme-select").value = theme;
+  try {
+    if (theme === "auto") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch { /* sans importance : le thème vaut pour cette visite */ }
+  updateThemeButton();
+}
+
+/*
+  Thème réellement affiché : le choix forcé s'il y en a un, sinon celui
+  du système. matchMedia pose au navigateur la même question que le
+  @media (prefers-color-scheme: light) du CSS.
+*/
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+function shownTheme() {
+  return document.documentElement.dataset.theme ?? (systemLight.matches ? "light" : "dark");
+}
+
+// Bouton soleil / lune : un clic passe à l'autre thème que celui affiché.
+function setupThemeToggle() {
+  $("theme-btn").addEventListener("click", () => chooseTheme(shownTheme() === "dark" ? "light" : "dark"));
+  // En mode « Comme le système », l'icône suit le système s'il change (passage jour / nuit).
+  systemLight.addEventListener("change", updateThemeButton);
+  updateThemeButton();
+}
+
+function updateThemeButton() {
+  const btn = $("theme-btn");
+  const dark = shownTheme() === "dark";
+  btn.dataset.shows = dark ? "sun" : "moon";
+  const label = dark ? "Passer en thème clair" : "Passer en thème sombre";
+  btn.setAttribute("aria-label", label);
+  btn.title = label;
 }
 
 // Vue de la zone de contenu ("empty", "pending", "full"), recopiée sur <body>
