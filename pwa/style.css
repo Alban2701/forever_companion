@@ -795,6 +795,10 @@ body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
    Style volontairement brut : angles droits, aucun dégradé, aucun halo.
    Les couleurs passent toutes par des variables (--bg, --text...) :
    le thème clair ne fait que les redéfinir.
+   Règle : les deux thèmes ont exactement la même mise en page. Le clair
+   ne change QUE des couleurs : jamais de police, de taille, d'italique,
+   de bordure ou d'espacement différents, sinon les éléments bougent
+   quand on passe de l'un à l'autre.
 
    Quel thème ?
    - Par défaut, celui du système (prefers-color-scheme).
@@ -839,7 +843,6 @@ body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
     --sil-fill: #c8bc9f; --sil-stroke: #a89a7a;
     --q0: #7a7a7a; --q1: #2b241b; --q2: #2f8a10; --q3: #1f5fa8; --q4: #7a35b0; --q5: #b85a00;
     --q1-border: #2b241b;
-    --font-text: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
     color-scheme: light;
   }
 }
@@ -855,7 +858,6 @@ body.topnav-on .topnav .tabs-bar { flex: 1 1 0; }
   --sil-fill: #c8bc9f; --sil-stroke: #a89a7a;
   --q0: #7a7a7a; --q1: #2b241b; --q2: #2f8a10; --q3: #1f5fa8; --q4: #7a35b0; --q5: #b85a00;
   --q1-border: #2b241b;
-  --font-text: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   color-scheme: light;
 }
 
@@ -932,9 +934,8 @@ body { background: var(--bg); font-size: 14px; }
 /* Titres : petites capitales sobres, filet fin */
 h2 { letter-spacing: 0.08em; border-color: var(--border); }
 
-/* Clair : liens et titres en encre rouge brique, onglets en italique */
+/* Clair : pièces et niveaux de quête foncés pour rester lisibles sur le papier */
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .tabs a:not(.is-active) { font-style: italic; }
   :root:not([data-theme="dark"]) .coin.g { background: #c79a12; }
   :root:not([data-theme="dark"]) .lvl.red { color: #c0261c; }
   :root:not([data-theme="dark"]) .lvl.orange { color: #c2620a; }
@@ -942,7 +943,6 @@ h2 { letter-spacing: 0.08em; border-color: var(--border); }
   :root:not([data-theme="dark"]) .lvl.green { color: #2f8a10; }
   :root:not([data-theme="dark"]) .lvl.grey { color: #7a7a7a; }
 }
-:root[data-theme="light"] .tabs a:not(.is-active) { font-style: italic; }
 :root[data-theme="light"] .coin.g { background: #c79a12; }
 /* Couleurs de difficulté des quêtes, foncées pour rester lisibles sur le papier */
 :root[data-theme="light"] .lvl.red { color: #c0261c; }
@@ -951,9 +951,8 @@ h2 { letter-spacing: 0.08em; border-color: var(--border); }
 :root[data-theme="light"] .lvl.green { color: #2f8a10; }
 :root[data-theme="light"] .lvl.grey { color: #7a7a7a; }
 
-/* Sombre : onglets en minuscules, façon notes au crayon */
-:root:not([data-theme="light"]) .tabs a { text-transform: lowercase; }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .tabs a { text-transform: none; } }
+/* Onglets en minuscules, façon notes au crayon (dans les deux thèmes) */
+.tabs a { text-transform: lowercase; }
 
 /* Réglages : libellé et liste déroulante sur la même ligne */
 .field-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
