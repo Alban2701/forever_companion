@@ -46,6 +46,7 @@ const state = {
   renderBoxes: {},   // { adresseDuRendu: rectangle occupé par le personnage } (voir frameRender)
   charErrors: {},    // { slug: message } : dernier échec Battle.net par personnage (non mémorisé)
   demo: false,       // vrai si les données de l'addon sont celles de l'exemple (personnage fictif)
+  addonStatus: null, // état du jumelage au dernier essai : { kind: "ok" | "waiting" | "outdated" | "error", text, at }
 };
 
 const DEMO_FILE_NAME = "exemple (données fictives)";
@@ -371,6 +372,10 @@ function render() {
   if (entry.addonKey) {
     parts.push(`Addon : export du ${formatDate(state.db.characters[entry.addonKey])}`
       + (state.addonUploadedAt ? " (envoyé par le PC)" : state.fileName ? ` (${state.fileName})` : ""));
+  }
+  // Code de jumelage sans données pour ce perso : on dit où on en est, au lieu de ne rien afficher.
+  if (!entry.addonKey && state.addonStatus && state.addonStatus.kind !== "ok") {
+    parts.push(state.addonStatus.kind === "waiting" ? "Addon : en attente du PC" : "Addon : problème (voir Réglages, Addon WoW)");
   }
   if (state.lastSync) parts.push(`vérifié ${Sync.timeAgo(state.lastSync / 1000)}`);
   $("meta").textContent = parts.join(" · ");
@@ -1174,7 +1179,7 @@ const nameForSlug = (slug) => Sync.loadSettings().characters.find((n) => Sync.ch
   L'absence de fichier de l'addon (pas de WoW ou pas de script sur le PC)
   est normale : ce n'est jamais présenté comme une erreur.
 */
-async function syncNow({ auto = false, fresh = false, names = null } = {}) {
+async function syncNow({ auto = false, fresh = false, names = null, announceAddon = false } = {}) {
   const settings = Sync.loadSettings();
   if (!Sync.isConfigured(settings)) {
     if (!auto) openSettings();
@@ -1196,9 +1201,16 @@ async function syncNow({ auto = false, fresh = false, names = null } = {}) {
       } catch (err) {
         problems.push(`Fichier de l'addon illisible : ${err.message}`);
       }
-    } else if (result.addonError && result.addonError.status !== 404) {
+    } else if (result.addonError && result.addonError.status !== 404 && !settings.pairCode) {
       // 404 = le PC n'a encore rien envoyé : normal sans le script PC, on ne dit rien.
       problems.push(`Fichier de l'addon : ${result.addonError.message}`);
+    }
+    // Avec un code de jumelage, on garde toujours un état visible (barre du haut, réglages).
+    if (settings.pairCode && !result.addonSkipped) {
+      state.addonStatus = addonStatusFrom(result.addon, result.addonError);
+      if (state.addonStatus.kind !== "ok" && state.addonStatus.kind !== "waiting") problems.push(state.addonStatus.text);
+    } else if (!Sync.hasAddonLink(settings)) {
+      state.addonStatus = null;
     }
     for (const [slug, data] of Object.entries(result.api)) {
       state.apiByChar[slug] = data;
@@ -1217,6 +1229,8 @@ async function syncNow({ auto = false, fresh = false, names = null } = {}) {
     render();
   }
   if (problems.length && (!auto || !ok)) showMessage(problems.join(" "), true);
+  // Code de jumelage tout juste enregistré : on dit toujours ce qu'il en est, même si tout va bien.
+  else if (announceAddon && state.addonStatus) showMessage(state.addonStatus.text, state.addonStatus.kind !== "ok" && state.addonStatus.kind !== "waiting");
   else if (!auto && ok) showMessage("Infos à jour.");
 }
 
@@ -1568,14 +1582,36 @@ async function checkConnection(settings, out) {
   avec ce code ? Renvoie une ligne pour la liste de vérification.
 */
 async function checkPairing(settings) {
-  const line = (kind, text) => el("li", { class: kind, text });
+  let status;
   try {
     const { uploadedAt } = await Sync.fetchAddon(settings);
-    return line("ok", `Addon relié : dernier envoi du PC ${Sync.timeAgo(uploadedAt)}`);
+    status = addonStatusFrom({ uploadedAt }, null);
   } catch (err) {
-    if (err.status === 404) return line("info", "Code enregistré, mais le PC n'a encore rien envoyé. Vérifiez que le programme du PC tourne, puis tapez /reload en jeu.");
-    return line("bad", err.message);
+    status = addonStatusFrom(null, err);
   }
+  return statusLine(status);
+}
+
+const statusLine = (st) => el("li", { class: { ok: "ok", waiting: "info" }[st.kind] ?? "bad", text: st.text });
+
+/*
+  Traduit le résultat d'une demande du fichier de l'addon en phrase claire.
+  - reçu      : "ok", avec la date d'envoi par le PC ;
+  - 404 "Route inconnue" : le relais n'a pas encore la version avec le jumelage ;
+  - autre 404 : le code est bon mais le PC n'a encore rien envoyé avec lui ;
+  - le reste  : erreur (réseau, code refusé...).
+*/
+function addonStatusFrom(addon, err) {
+  if (addon) {
+    return { kind: "ok", at: addon.uploadedAt, text: `Addon relié : données reçues du PC ${Sync.timeAgo(addon.uploadedAt)}.` };
+  }
+  if (err?.status === 404 && /route inconnue/i.test(err.message)) {
+    return { kind: "outdated", text: "Le relais n'est pas encore à jour : il ne connaît pas le code de jumelage. Poussez les derniers changements sur GitHub (le relais est republié tout seul), puis réessayez." };
+  }
+  if (err?.status === 404) {
+    return { kind: "waiting", text: "Code enregistré, mais rien reçu du PC pour ce code. Vérifiez que le programme du PC tourne (installateur), puis tapez /reload en jeu. Les sacs et l'or apparaîtront ensuite tout seuls." };
+  }
+  return { kind: "error", text: `Addon : ${err?.message ?? "erreur inconnue"}` };
 }
 
 // Bouton « Afficher » à côté d'un code d'accès.
@@ -1774,6 +1810,8 @@ function openSettings() {
   form.pairCode.value = s.pairCode;
   setupDownloadLink();
   $("settings-pair-test").replaceChildren();
+  // Rappel de l'état du jumelage au dernier essai, s'il est connu.
+  if (s.pairCode && state.addonStatus) $("settings-pair-test").replaceChildren(statusLine(state.addonStatus));
   // Replié tant que l'addon n'est pas relié : il reste discret pour qui n'a que Battle.net.
   $("addon-settings").open = Boolean(s.pairCode);
   form.querySelector("[data-reveal]").textContent = "Afficher";
@@ -1822,7 +1860,10 @@ function saveSettingsForm(e) {
   pruneApi();
   save();
   render();
-  if (Sync.isConfigured(Sync.loadSettings())) syncNow();
+  const announceAddon = Boolean(next.pairCode) && next.pairCode !== before.pairCode;
+  if (!next.pairCode) state.addonStatus = null;
+  if (Sync.isConfigured(Sync.loadSettings())) syncNow({ announceAddon });
+  if (announceAddon) showMessage("Code de jumelage enregistré. Vérification auprès du relais…");
 }
 
 /* ======================================================================
