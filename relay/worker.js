@@ -32,7 +32,8 @@
     GET  /api/health                  vérifie la configuration (sans rien révéler)
     GET  /api/character/<nom>         données Battle.net simplifiées (cache 10 min)
          ?fresh=1   ignore le cache   ?raw=1   renvoie les réponses brutes (débogage)
-    GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours)
+    GET  /api/icons?ids=1,2,3         icônes d'objets (item-media), 40 ID maximum (cache 30 jours,
+                                      20 nouvelles icônes au plus par appel, les autres = null)
     GET  /api/characters              noms de personnages connus, pour aider la saisie dans la PWA
                                       (sans jeton : ceux déjà trouvés et ALLOWED_CHARACTERS)
     GET  /api/guild/<nom>             guilde du personnage <nom> et liste de ses membres (cache 10 min)
@@ -87,6 +88,18 @@ const MAX_ADDON_BYTES = 2 * 1024 * 1024; // 2 Mo maximum pour ForeverCompanion.l
 const ADDON_KEY = "addon:savedvariables";
 const ICON_TTL_SECONDS = 30 * 24 * 3600; // une icône d'objet ne change pour ainsi dire jamais
 const MAX_ICON_IDS = 40;                 // limite par appel à /api/icons
+/*
+  Appels par requête : l'offre gratuite de Cloudflare n'autorise que 50
+  "sous-requêtes" par requête reçue, et chaque appel au cache (match / put)
+  compte autant qu'un fetch(). Au-delà, Cloudflare lève une exception :
+  c'était l'« erreur interne du relais » sur les persos de haut niveau
+  (19 objets + une trentaine de talents = plus de 100 appels).
+  Budget d'une fiche : 4 (limites par IP) + 1 (cache) + 1 (jeton) + 10
+  (sections) + 2 (listes d'icônes) + MAX_ICON_FETCHES + 2 (listes) + 1 = 41.
+*/
+const MAX_ICON_FETCHES = 20;             // icônes demandées à Battle.net par requête, au plus
+const MAX_ICON_MAP = 2000;               // icônes gardées par liste (les plus récentes)
+const INCOMPLETE_CACHE_TTL = 60;         // fiche à laquelle il manque des icônes : gardée 1 min seulement
 const KNOWN_KEY = "known:characters";    // noms des personnages déjà trouvés sur Battle.net
 const MAX_KNOWN = 3000; // noms proposés par l'autocomplétion de la PWA
 const PUBLIC_FRESH_MIN_AGE = 120;        // sans jeton, ?fresh=1 n'est suivi que si le cache a plus de 2 min
@@ -449,58 +462,106 @@ function mediaUrl(env, kind, id, href) {
   hrefs (facultatif) : { id: lien item-media donné par l'API d'équipement }.
   Les échecs ne bloquent rien : l'objet s'affiche alors sans icône.
 */
-async function fetchItemIcons(env, token, ids, hrefs = {}) {
-  return fetchIcons(env, token, "item", ids, hrefs);
+async function fetchItemIcons(env, token, ids, hrefs = {}, options = {}) {
+  return fetchIcons(env, token, "item", ids, hrefs, options);
 }
 
 /*
   Version générale : kind = "item" (objets) ou "spell" (sorts, donc talents).
-  Icônes gardées dans le cache Cloudflare ("icon:<id>" et "spellicon:<id>",
-  voir cacheGet), gratuit et sans limite d'écritures. Elles étaient avant
-  dans KV : n'importe qui pouvant demander /api/icons, on pouvait ainsi
-  épuiser les 1000 écritures KV gratuites du jour (et bloquer le jumelage).
-  loadOnly : ne fait aucun appel à Battle.net, renvoie seulement les icônes
-  déjà connues ; missing reçoit les ID absents du cache.
+  Toutes les icônes connues d'un type sont rangées ensemble, dans UNE seule
+  entrée du cache Cloudflare ("icons:item" ou "icons:spell", voir
+  cacheGet) : lire ou compléter la liste coûte 1 appel, quel que soit le
+  nombre d'objets. Avant, chaque icône avait sa propre entrée (2 appels
+  par icône), ce qui dépassait la limite de 50 appels par requête.
+  La liste est une suite de paires [id, adresse] ("" = pas d'icône), les
+  plus récentes à la fin ; on garde les MAX_ICON_MAP dernières.
+  Options :
+  - loadOnly : aucun appel à Battle.net, seulement les icônes déjà
+    connues ; missing reçoit les ID absents de la liste ;
+  - budget : { left } partagé entre plusieurs appels, nombre d'icônes
+    qu'on peut encore demander à Battle.net dans cette requête ;
+  - skipped : reçoit les ID non demandés faute de budget (ils seront
+    demandés lors d'une prochaine requête).
+  Les échecs ne bloquent rien : l'objet s'affiche alors sans icône.
 */
-async function fetchIcons(env, token, kind, ids, hrefs = {}, { loadOnly = false, missing = [] } = {}) {
+const ICON_MAP_KEYS = { item: "icons:item", spell: "icons:spell" };
+
+async function readIconMap(env, kind) {
+  try {
+    const pairs = JSON.parse((await cacheGet(env, ICON_MAP_KEYS[kind])) ?? "[]");
+    // new Map(paires) : garde l'ordre d'ajout (contrairement à un objet,
+    // qui range les clés numériques dans l'ordre croissant).
+    return new Map(arr(pairs).filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && typeof x[1] === "string"));
+  } catch {
+    return new Map(); // liste illisible : on repart de zéro
+  }
+}
+
+async function fetchIcons(env, token, kind, ids, hrefs = {}, { loadOnly = false, missing = [], budget = null, skipped = [] } = {}) {
   const icons = {};
-  const key = (id) => (kind === "item" ? `icon:${id}` : `spellicon:${id}`);
-  await Promise.all(ids.map(async (id) => {
-    const cached = await cacheGet(env, key(id));
-    if (cached != null) { icons[id] = cached || null; return; } // "" = pas d'icône connue
-    if (loadOnly) { missing.push(id); return; }
+  const known = await readIconMap(env, kind);
+  const todo = [];
+  for (const id of ids) {
+    if (known.has(id)) icons[id] = known.get(id) || null;
+    else if (loadOnly) missing.push(id);
+    else todo.push(id);
+  }
+  if (!todo.length) return icons;
+
+  // On prend dans le budget tout de suite (avant tout await), pour que deux
+  // appels lancés en parallèle ne dépensent pas les mêmes unités.
+  const room = budget ? Math.max(0, budget.left) : MAX_ICON_FETCHES;
+  const batch = todo.slice(0, room);
+  if (budget) budget.left -= batch.length;
+  for (const id of todo.slice(batch.length)) { icons[id] = null; skipped.push(id); }
+
+  let added = 0;
+  await Promise.all(batch.map(async (id) => {
+    icons[id] = null;
     try {
       const response = await fetch(mediaUrl(env, kind, id, hrefs[id]), { headers: { Authorization: `Bearer ${token}` } });
-      if (!response.ok) { icons[id] = null; return; } // on ne met pas l'échec en cache : on réessaiera
+      if (!response.ok) return; // on ne retient pas l'échec : on réessaiera
       const data = await response.json();
       const url = arr(data?.assets).find((a) => a.key === "icon")?.value ?? null;
       icons[id] = url;
-      await cachePut(env, key(id), url ?? "", ICON_TTL_SECONDS);
+      known.delete(id); // la remettre à la fin (la plus récente)
+      known.set(id, url ?? "");
+      added++;
     } catch {
-      icons[id] = null;
+      /* icône absente cette fois-ci */
     }
   }));
+  if (added) {
+    const pairs = [...known].slice(-MAX_ICON_MAP);
+    await cachePut(env, ICON_MAP_KEYS[kind], JSON.stringify(pairs), ICON_TTL_SECONDS);
+  }
   return icons;
 }
 
 // Ajoute le champ "icon" à chaque talent (icône du sort lié, API spell-media).
-async function addTalentIcons(env, token, talents) {
+// Renvoie le nombre d'icônes laissées pour plus tard (budget épuisé).
+async function addTalentIcons(env, token, talents, budget) {
   const all = arr(talents?.trees).flatMap((tr) => arr(tr.talents));
   const ids = [...new Set(all.map((t) => t.spellId).filter((id) => Number.isInteger(id)))];
-  if (!ids.length) return;
-  const icons = await fetchIcons(env, token, "spell", ids);
+  if (!ids.length) return 0;
+  const skipped = [];
+  const icons = await fetchIcons(env, token, "spell", ids, {}, { budget, skipped });
   for (const t of all) t.icon = icons[t.spellId] ?? null;
+  return skipped.length;
 }
 
 // Ajoute le champ "icon" à chaque objet équipé.
-async function addItemIcons(env, token, equipment, rawEquipment) {
+// Renvoie le nombre d'icônes laissées pour plus tard (budget épuisé).
+async function addItemIcons(env, token, equipment, rawEquipment, budget) {
   const hrefs = {};
   for (const it of arr(rawEquipment?.equipped_items)) {
     if (it.item?.id && it.media?.key?.href) hrefs[it.item.id] = it.media.key.href;
   }
   const ids = [...new Set(equipment.map((e) => e.id).filter((id) => Number.isInteger(id)))];
-  const icons = await fetchItemIcons(env, token, ids, hrefs);
+  const skipped = [];
+  const icons = await fetchItemIcons(env, token, ids, hrefs, { budget, skipped });
   for (const e of equipment) e.icon = icons[e.id] ?? null;
+  return skipped.length;
 }
 
 /*
@@ -641,7 +702,21 @@ function simplifyMedia(m) {
 
 // Assemble toutes les sections simplifiées.
 function simplifyCharacter(raw, errors = {}) {
-  const { professions, recipes } = simplifyProfessions(raw.professions);
+  /*
+    safe(section, fn, vide) : si Battle.net renvoie une forme inattendue
+    pour une section, on note l'erreur dans "errors" et on met une valeur
+    vide, au lieu de faire échouer toute la fiche (erreur 500).
+  */
+  const safe = (section, fn, empty) => {
+    try {
+      return fn();
+    } catch (err) {
+      console.error(`section ${section} :`, err);
+      errors[section] = `format inattendu (${err?.message ?? err})`;
+      return empty;
+    }
+  };
+  const { professions, recipes } = safe("professions", () => simplifyProfessions(raw.professions), { professions: [], recipes: {} });
   const p = raw.profile ?? {};
   return {
     source: "battlenet",
@@ -650,16 +725,16 @@ function simplifyCharacter(raw, errors = {}) {
     // Moment de la dernière déconnexion connue : l'API reflète cet état-là.
     lastLogin: toSeconds(p.last_login_timestamp),
     identity: simplifyProfile(p),
-    media: simplifyMedia(raw.media),
-    equipment: simplifyEquipment(raw.equipment),
-    talents: simplifyTalents(raw.specializations),
+    media: safe("media", () => simplifyMedia(raw.media), {}),
+    equipment: safe("equipment", () => simplifyEquipment(raw.equipment), []),
+    talents: safe("specializations", () => simplifyTalents(raw.specializations), { trees: [], mainTree: null }),
     professions,
     recipes,
-    quests: simplifyQuests(raw.quests),
-    completedQuests: simplifyCompleted(raw.completedQuests),
-    reputations: simplifyReputations(raw.reputations),
-    achievements: simplifyAchievements(raw.achievements),
-    stats: simplifyStatistics(raw.statistics),
+    quests: safe("quests", () => simplifyQuests(raw.quests), []),
+    completedQuests: safe("completedQuests", () => simplifyCompleted(raw.completedQuests), { count: 0, ids: [], names: {} }),
+    reputations: safe("reputations", () => simplifyReputations(raw.reputations), []),
+    achievements: safe("achievements", () => simplifyAchievements(raw.achievements), { points: null, count: 0, recent: [] }),
+    stats: safe("statistics", () => simplifyStatistics(raw.statistics), []),
     errors,
   };
 }
@@ -844,21 +919,32 @@ const num = (env, key, def) => {
 */
 const cacheUrl = (key) => `https://forever-relay.cache/${encodeURIComponent(key)}`;
 
+// Le cache n'est qu'une aide : s'il échoue (panne, limite d'appels
+// atteinte...), on fait comme s'il était vide au lieu de tout faire échouer.
 async function cacheGet(env, key) {
-  const cache = globalThis.caches?.default;
-  if (cache) {
-    const hit = await cache.match(cacheUrl(key));
-    return hit ? hit.text() : null;
+  try {
+    const cache = globalThis.caches?.default;
+    if (cache) {
+      const hit = await cache.match(cacheUrl(key));
+      return hit ? await hit.text() : null;
+    }
+    return env.ADDON_KV ? await env.ADDON_KV.get(key) : null;
+  } catch (err) {
+    console.warn(`cache illisible (${key}) :`, err?.message ?? err);
+    return null;
   }
-  return env.ADDON_KV ? env.ADDON_KV.get(key) : null;
 }
 
 async function cachePut(env, key, body, ttl) {
-  const cache = globalThis.caches?.default;
-  if (cache) {
-    await cache.put(cacheUrl(key), new Response(body, { headers: { "Cache-Control": `max-age=${ttl}` } }));
-  } else if (env.ADDON_KV) {
-    await env.ADDON_KV.put(key, body, { expirationTtl: ttl });
+  try {
+    const cache = globalThis.caches?.default;
+    if (cache) {
+      await cache.put(cacheUrl(key), new Response(body, { headers: { "Cache-Control": `max-age=${ttl}` } }));
+    } else if (env.ADDON_KV) {
+      await env.ADDON_KV.put(key, body, { expirationTtl: ttl });
+    }
+  } catch (err) {
+    console.warn(`cache non écrit (${key}) :`, err?.message ?? err);
   }
 }
 
@@ -884,9 +970,13 @@ async function rateLimit(request, env, bucket, max, windowSeconds) {
   let count;
   const cache = globalThis.caches?.default;
   if (cache) {
-    const old = await cache.match(cacheUrl(`rate:${key}`));
-    count = (old ? Number(await old.text()) || 0 : 0) + 1;
-    await cache.put(cacheUrl(`rate:${key}`), new Response(String(count), { headers: { "Cache-Control": `max-age=${retryAfter + 1}` } }));
+    try {
+      const old = await cache.match(cacheUrl(`rate:${key}`));
+      count = (old ? Number(await old.text()) || 0 : 0) + 1;
+      await cache.put(cacheUrl(`rate:${key}`), new Response(String(count), { headers: { "Cache-Control": `max-age=${retryAfter + 1}` } }));
+    } catch {
+      count = 1; // compteur indisponible : on laisse passer plutôt que de tout bloquer
+    }
   } else {
     if (!memoryCounters.has(env)) memoryCounters.set(env, new Map());
     const counters = memoryCounters.get(env);
@@ -933,13 +1023,30 @@ async function handleCharacter(request, env, ctx, name, authenticated) {
   const character = simplifyCharacter(raw, errors);
   // Nom complet (Battle.net peut ne renvoyer que le premier mot, voir fullCharacterName).
   if (character.identity) character.identity.name = fullCharacterName(slug, character.identity.name);
-  await Promise.all([
-    addItemIcons(env, token, character.equipment, raw.equipment),
-    addTalentIcons(env, token, character.talents),
-  ]);
+  /*
+    Icônes : MAX_ICON_FETCHES au plus par requête (voir cette constante).
+    Un perso de haut niveau vu pour la première fois peut en demander
+    davantage : les autres arrivent à la consultation suivante. Dans ce
+    cas, la fiche n'est gardée qu'une minute en cache, pour que la
+    prochaine visite complète les icônes. Une erreur ici ne doit jamais
+    empêcher d'afficher la fiche.
+  */
+  let iconsMissing = 0;
+  try {
+    const budget = { left: MAX_ICON_FETCHES };
+    const counts = await Promise.all([
+      addItemIcons(env, token, character.equipment, raw.equipment, budget),
+      addTalentIcons(env, token, character.talents, budget),
+    ]);
+    iconsMissing = counts[0] + counts[1];
+  } catch (err) {
+    console.error("icônes :", err);
+    iconsMissing = 1;
+  }
   const body = JSON.stringify(character);
+  const ttl = iconsMissing ? INCOMPLETE_CACHE_TTL : CACHE_TTL_SECONDS;
   // ctx.waitUntil : l'écriture continue après l'envoi de la réponse.
-  const write = Promise.all([cachePut(env, cacheKey, body, CACHE_TTL_SECONDS), rememberKnown(env, character.identity?.name)]);
+  const write = Promise.all([cachePut(env, cacheKey, body, ttl), rememberKnown(env, character.identity?.name)]);
   if (ctx?.waitUntil) ctx.waitUntil(write); else await write;
   return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "X-Cache": "MISS", "Cache-Control": "no-store" } });
 }

@@ -424,12 +424,14 @@
       assert(media.every((x) => x.url.searchParams.get("namespace") === "static-forever-eu"), "namespace static-forever-eu");
     });
 
-    test("icônes : gardées 30 jours dans KV, pas de nouvel appel", async () => {
+    test("icônes : une seule liste par type, gardée 30 jours, pas de nouvel appel", async () => {
       mockBattleNet();
       const env = makeEnv();
       await call("/api/character/brêle-étendard", env, { headers: AUTH });
-      assertEqual(env.ADDON_KV.store.get("icon:1001").value, ICONS[1001]);
-      assertEqual(env.ADDON_KV.store.get("icon:1001").ttl, 30 * 24 * 3600);
+      const items = new Map(JSON.parse(env.ADDON_KV.store.get("icons:item").value));
+      assertEqual(items.get(1001), ICONS[1001]);
+      assertEqual(env.ADDON_KV.store.get("icons:item").ttl, 30 * 24 * 3600);
+      assertEqual(new Map(JSON.parse(env.ADDON_KV.store.get("icons:spell").value)).get(777), SPELL_ICONS[777]);
       calls = [];
       await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
       assertEqual(calls.filter((x) => x.url.pathname.startsWith("/data/wow/media/")).length, 0);
@@ -662,6 +664,72 @@
       assertEqual((await put()).status, 200);
       assertEqual((await put()).status, 200);
       assertEqual((await put()).status, 429);
+    });
+
+    /*
+      Offre gratuite de Cloudflare : 50 appels au plus (fetch + cache) par
+      requête reçue ; au-delà, Cloudflare lève une exception. On imite
+      cette limite avec un faux caches.default et un compteur commun.
+    */
+    test("haut niveau (19 objets, 30 talents) : 50 appels au plus par requête, icônes complétées ensuite", async () => {
+      mockBattleNet();
+      const saved = { eq: FIXTURES["/equipment"], spec: FIXTURES["/specializations"] };
+      const itemIds = Array.from({ length: 19 }, (_, i) => 3001 + i);
+      const spellIds = Array.from({ length: 30 }, (_, i) => 4001 + i);
+      for (const id of itemIds) ICONS[id] = `https://render.example/icons/56/item_${id}.jpg`;
+      for (const id of spellIds) SPELL_ICONS[id] = `https://render.example/icons/56/spell_${id}.jpg`;
+      FIXTURES["/equipment"] = { equipped_items: itemIds.map((id) => ({ slot: { type: "HEAD" }, item: { id }, name: `Objet ${id}`, quality: { type: "EPIC" } })) };
+      FIXTURES["/specializations"] = { specialization_groups: [{ is_active: true, specializations: [
+        { specialization_name: "Ombre", spent_points: 51, talents: spellIds.map((id) => ({ talent: { name: `Talent ${id}` }, talent_rank: 1, spell_tooltip: { spell: { id } } })) },
+      ] }] };
+
+      let used = 0;
+      const count = () => { if (++used > 50) throw new Error("Too many subrequests."); };
+      const realFetch = window.fetch;
+      window.fetch = async (...args) => { count(); return realFetch(...args); };
+      const store = new Map();
+      const fakeCache = {
+        async match(url) { count(); return store.has(url) ? new Response(store.get(url)) : undefined; },
+        async put(url, response) { count(); store.set(url, await response.text()); },
+      };
+      Object.defineProperty(globalThis, "caches", { value: { default: fakeCache }, configurable: true, writable: true });
+      try {
+        const env = makeEnv();
+        const visit = async () => {
+          used = 0;
+          const r = await call("/api/character/brêle-étendard?fresh=1", env, { headers: AUTH });
+          assertEqual(r.status, 200, `réponse (${used} appels)`);
+          assert(used <= 50, `${used} appels pour une requête`);
+          const c = await r.json();
+          return [...c.equipment.map((e) => e.icon), ...c.talents.trees.flatMap((t) => t.talents.map((x) => x.icon))];
+        };
+        const first = await visit();
+        assert(first.some((x) => x === null), "des icônes laissées pour plus tard");
+        await visit();
+        const third = await visit();
+        assertEqual(third.filter((x) => x === null).length, 0, "toutes les icônes après 3 visites");
+      } finally {
+        delete globalThis.caches;
+        window.fetch = realFetch;
+        FIXTURES["/equipment"] = saved.eq;
+        FIXTURES["/specializations"] = saved.spec;
+      }
+    });
+
+    test("section au format inattendu : notée dans errors, fiche quand même renvoyée", async () => {
+      mockBattleNet();
+      const saved = FIXTURES["/reputations"];
+      FIXTURES["/reputations"] = { reputations: [null] };
+      try {
+        const r = await call("/api/character/brêle-étendard", makeEnv(), { headers: AUTH });
+        assertEqual(r.status, 200);
+        const c = await r.json();
+        assertEqual(c.reputations, []);
+        assert(c.errors.reputations?.includes("format inattendu"), "erreur notée");
+        assertEqual(c.identity.name, "Brêle Étendard");
+      } finally {
+        FIXTURES["/reputations"] = saved;
+      }
     });
 
     runTests();
