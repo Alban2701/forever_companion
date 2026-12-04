@@ -354,9 +354,16 @@ Un jeton envoyé mais faux est toujours refusé, même en lecture publique.
   la déconnexion. Pendant ce temps, l'addon (plus récent) est affiché.
 - **Le jeu n'écrit le fichier qu'à la déconnexion ou au `/reload`.**
 - **Quotas gratuits Cloudflare** : 100 000 requêtes par jour et 1 000
-  écritures KV par jour. Les écritures KV : un envoi du PC, une nouvelle
-  icône d'objet, un nouveau nom de perso connu ; le cache des réponses et
-  les compteurs par IP utilisent le Cache API, sans quota d'écriture.
+  écritures KV par jour. Les écritures KV : un envoi du PC, un nouveau nom
+  de perso connu ; le cache des réponses, les icônes et les compteurs par
+  IP utilisent le Cache API, sans quota d'écriture.
+- **50 appels par requête** (offre gratuite) : chaque requête reçue par le
+  relais peut faire au plus 50 appels, `fetch()` et Cache API (`match`,
+  `put`) comptés ensemble. Au-delà, Cloudflare lève une exception
+  (« Erreur interne du relais »). Une fiche en fait au plus 41 : c'est
+  pourquoi les icônes sont rangées en deux listes et que 20 nouvelles
+  icônes au plus sont demandées par requête (`MAX_ICON_FETCHES` dans
+  `relay/worker.js`). Toute nouvelle route doit respecter ce budget.
 - **Données non officielles** : le comportement de l'API pour Forever vient
   de retours de développeurs, pas d'une documentation Blizzard. Pas de vrai
   modèle 3D : l'API ne fournit que des images (rendu `character-media`).
@@ -371,10 +378,10 @@ Lectures libres (avec cache et limite par IP) : `/api/health`,
 | Route | Rôle |
 |---|---|
 | `GET /api/health` | indique ce qui est configuré (clé Battle.net, KV, jumelage, mode public), jamais les valeurs |
-| `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
+| `GET /api/character/<nom>` | données Battle.net simplifiées, cache 10 min (1 min s'il manque encore des icônes, complétées aux visites suivantes) ; une section au format inattendu est notée dans `errors` ; `?fresh=1` ignore le cache, `?raw=1` renvoie les réponses brutes |
 | `GET /api/guild/<nom>` | guilde du perso `<nom>` et ses membres, cache 10 min ; `?raw=1` (avec le jeton) renvoie les réponses brutes |
 | `GET /api/characters` | noms connus pour l'autocomplétion (jusqu'à 3 000 persos déjà trouvés, plus `ALLOWED_CHARACTERS` ; avec le jeton, ceux du fichier de `/api/addon`) |
-| `GET /api/icons?ids=1,2,3` | icônes d'objets (item-media, namespace static), 40 ID maximum, gardées 30 jours dans le cache ; les ID hors cache comptent dans la limite Battle.net par IP |
+| `GET /api/icons?ids=1,2,3` | icônes d'objets (item-media, namespace static), 40 ID maximum, gardées 30 jours dans le cache ; 20 nouvelles icônes au plus par appel (les autres valent `null`, à redemander) ; les ID hors cache comptent dans la limite Battle.net par IP |
 | `GET /api/pair` | fichier de l'addon envoyé avec ce code (en-tête `X-Uploaded-At`) |
 | `PUT /api/pair` | envoi du fichier par le PC (2 Mo maximum, le code doit figurer dans le fichier ; 30 envois par 10 min et 300 par jour et par IP) |
 | `GET /api/addon` | ancien mode : dernier fichier reçu avec le jeton |
@@ -383,7 +390,7 @@ Lectures libres (avec cache et limite par IP) : `/api/health`,
 Clés de stockage : KV `pair:<sha256>` (fichiers jumelés, 90 jours),
 `known:characters` (noms connus), `addon:savedvariables` (ancien mode).
 Cache API : `bnet:<slug>` et `guild:<chemin>` et `guildof:<slug>` (10 min),
-`icon:<id>` et `spellicon:<id>` (30 jours),
+`icons:item` et `icons:spell` (30 jours : une liste de paires `[id, adresse]` par type, 2 000 icônes au plus),
 compteurs `rate:...`.
 
 Format renvoyé par `/api/character` (proche de celui de l'addon, pour que

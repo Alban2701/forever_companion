@@ -142,7 +142,8 @@ sequenceDiagram
     W->>W: limite par IP (Battle.net)
     W->>BN: POST oauth.battle.net/token (secret)
     W->>BN: 10 sections en parallèle (namespace profile-forever-eu)
-    W->>BN: icônes item-media et spell-media (static-forever-eu)
+    W->>C: match("icons:item"), match("icons:spell")
+    W->>BN: icônes manquantes, 20 au plus (static-forever-eu)
     W->>W: simplifyCharacter (format proche de l'addon, infobulles)
     W->>C: put(cache, 600 s)
     W->>KV: rememberKnown(nom) pour l'autocomplétion
@@ -159,6 +160,13 @@ sequenceDiagram
   `fullCharacterName` garde le nom demandé quand les deux désignent le même slug.
 - **Limites** : compteurs par IP et par fenêtre de temps dans le Cache API
   (`rateLimit`), sans quota d'écriture.
+- **50 appels par requête** (offre gratuite Cloudflare, `fetch()` et Cache
+  API comptés ensemble) : une fiche en fait au plus 41. Les icônes sont
+  donc gardées en deux listes (`icons:item`, `icons:spell`, 1 appel pour
+  lire, 1 pour écrire) et 20 nouvelles au plus sont demandées par requête
+  (`MAX_ICON_FETCHES`) ; s'il en manque, la fiche n'est gardée qu'une
+  minute en cache. Un échec du cache ou d'une section ne fait pas
+  échouer la fiche.
 
 ## 5. PWA : organisation et flux
 
@@ -251,7 +259,7 @@ programme par système dans `pages.yml` ; l'addon est embarqué
 | Hors ligne | service worker « cache d'abord » pour l'appli, « cache puis réseau » pour les images Blizzard (300 maximum) | Simple et suffisant pour une appli statique |
 | Relais | Cloudflare Worker publié par GitHub Actions (`wrangler`) | Gratuit, HTTPS, secrets chiffrés, aucune manipulation à chaque modification |
 | Accès | lecture publique + cache 10 min + limite par IP ; code de jumelage pour les sacs ; `SYNC_TOKEN` pour le propriétaire | Comme une appli publique, sans exposer la clé Battle.net ni les sacs d'un joueur |
-| Stockage relais | Cache API (réponses, compteurs) + Workers KV (fichiers jumelés, icônes, noms connus) | Le Cache API n'a pas de quota d'écriture ; KV pour ce qui doit durer |
+| Stockage relais | Cache API (réponses, compteurs, icônes) + Workers KV (fichiers jumelés, noms connus) | Le Cache API n'a pas de quota d'écriture ; KV pour ce qui doit durer |
 | Format API | simplifié côté relais vers le format de l'addon | La PWA réutilise ses affichages, réponse plus légère pour le mobile |
 | Envoi depuis le PC | installateur PyInstaller (joueurs), script Python bibliothèque standard (développeurs) | Ni terminal ni Python pour les joueurs |
 | Distribution | installateurs publiés avec l'appli sur GitHub Pages | Téléchargeables même depuis un dépôt privé |
